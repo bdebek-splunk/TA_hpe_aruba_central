@@ -6,7 +6,7 @@ from aruba_central_common import run_inputs, snapshot_endpoint
 
 INVENTORY_PATH = "/network-monitoring/v1/device-inventory"
 DEVICES_PATH = "/network-monitoring/v1/devices"
-PAGE_SIZE = 100
+PAGE_SIZE = 1000
 
 
 def collect(ctx) -> None:

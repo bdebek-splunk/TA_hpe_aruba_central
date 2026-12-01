@@ -6,6 +6,7 @@ import time
 
 from splunklib import modularinput as smi
 
+from aruba_central_client import PAGING_OFFSET
 from aruba_central_common import (
     CheckpointError,
     checkpoint_key,
@@ -18,8 +19,9 @@ from aruba_central_common import (
 
 SITES_HEALTH_PATH = "/network-monitoring/v1/sites-health"
 ALERTS_PATH = "/network-notifications/v1/alerts"
-SITES_PAGE_SIZE = 100
-ALERTS_PAGE_SIZE = 50
+# sites-health uses offset/limit pagination (no `next`), limit max 1000.
+SITES_PAGE_SIZE = 1000
+ALERTS_PAGE_SIZE = 100
 
 
 def alert_fingerprint(alert) -> str:
@@ -70,7 +72,8 @@ def collect_alerts(ctx) -> None:
 
 
 def collect(ctx) -> None:
-    snapshot_endpoint(ctx, SITES_HEALTH_PATH, "aruba:central:site_health", SITES_PAGE_SIZE)
+    snapshot_endpoint(ctx, SITES_HEALTH_PATH, "aruba:central:site_health", SITES_PAGE_SIZE,
+                      paging=PAGING_OFFSET)
     collect_alerts(ctx)
 
 

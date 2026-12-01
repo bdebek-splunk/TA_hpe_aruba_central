@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Site Health collects every site. `sites-health` uses offset pagination, and the input stopped after
+  the first page (100 sites). It now pages by `offset` with 1000 sites per request.
+
 ## 1.3.0
 
 - Companion app is now `aruba_central_poc`. Install it as a new app

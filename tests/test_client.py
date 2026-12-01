@@ -175,6 +175,66 @@ def test_paginate_stops_on_empty_page(make_client):
     assert list(make_client(session).paginate("/x")) == []
 
 
+SITES = [{"id": str(i), "siteName": "site-%d" % i} for i in range(250)]
+
+
+def offset_page(items, offset, size, total=True):
+    """Documented sites-health shape: {items, count, total, offset}, no `next`."""
+    page = items[offset:offset + size]
+    body = {"items": page, "count": len(page), "offset": offset}
+    if total:
+        body["total"] = len(items)
+    return FakeResponse(200, body)
+
+
+def test_paginate_offset_walks_all_pages(make_client):
+    pages = [offset_page(SITES, o, 100) for o in (0, 100, 200)]
+    session = FakeSession([token_ok()], pages)
+    items = list(make_client(session).paginate("/network-monitoring/v1/sites-health", limit=100,
+                                               paging="offset"))
+    assert items == SITES
+    assert [g["params"] for g in session.gets] == [
+        {"limit": 100, "offset": 0}, {"limit": 100, "offset": 100}, {"limit": 100, "offset": 200}]
+
+
+def test_paginate_offset_stops_at_total_without_extra_request(make_client):
+    sites = SITES[:200]
+    session = FakeSession([token_ok()], [offset_page(sites, 0, 100), offset_page(sites, 100, 100)])
+    assert len(list(make_client(session).paginate("/s", limit=100, paging="offset"))) == 200
+    assert len(session.gets) == 2
+
+
+def test_paginate_offset_advances_by_items_received_not_limit(make_client):
+    """Server caps the page at 50 although 100 were requested: nothing may be skipped."""
+    sites = SITES[:120]
+    pages = [offset_page(sites, o, 50) for o in (0, 50, 100)]
+    session = FakeSession([token_ok()], pages)
+    assert list(make_client(session).paginate("/s", limit=100, paging="offset")) == sites
+    assert [g["params"]["offset"] for g in session.gets] == [0, 50, 100]
+
+
+def test_paginate_offset_without_total_stops_on_empty_page(make_client):
+    sites = SITES[:150]
+    pages = [offset_page(sites, o, 100, total=False) for o in (0, 100, 200)]
+    session = FakeSession([token_ok()], pages)
+    assert list(make_client(session).paginate("/s", limit=100, paging="offset")) == sites
+    assert len(session.gets) == 3
+
+
+def test_paginate_offset_stops_when_server_ignores_offset(make_client, caplog):
+    same_page = offset_page(SITES, 0, 100)
+    session = FakeSession([token_ok()], [same_page] * 3)
+    items = list(make_client(session).paginate("/s", limit=100, paging="offset"))
+    assert items == SITES[:100]
+    assert len(session.gets) == 2
+    assert "reason=repeated_page" in caplog.text
+
+
+def test_paginate_rejects_unknown_paging_style(make_client):
+    with pytest.raises(ValueError):
+        list(make_client(FakeSession([token_ok()])).paginate("/s", paging="page"))
+
+
 def test_proxies_disable_env_proxies(make_client):
     session = FakeSession()
     make_client(session, proxies={"https": "http://p:3128"})

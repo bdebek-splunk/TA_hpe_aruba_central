@@ -43,11 +43,13 @@ class FakeClient:
         self.lists = lists or {}
         self.bodies = bodies or {}
         self.calls = []
+        self.paging = {}
         self.base_url = "https://de3.api.central.arubanetworks.com"
         self.request_count = 0
 
-    def paginate(self, path, params=None, limit=100):
+    def paginate(self, path, params=None, limit=100, paging="cursor"):
         self.calls.append(("paginate", path, params, limit))
+        self.paging[path] = paging
         value = self.lists[path]
         if isinstance(value, Exception):
             raise value
@@ -121,6 +123,15 @@ def test_alerts_only_new_or_changed(monkeypatch):
     emitted = [json.loads(e.data) for e in events_of(ctx2, "aruba:central:alert")]
     assert emitted == [{"id": "2", "status": "Cleared"}]
     assert "aruba_central_health_h1" in ckpt.data
+
+
+def test_sites_health_uses_offset_paging_at_api_maximum(monkeypatch):
+    monkeypatch.setattr(health, "get_checkpointer", lambda _sk: FakeCheckpointer())
+    client = FakeClient({health.SITES_HEALTH_PATH: [{"siteName": "s"}], health.ALERTS_PATH: []})
+    health.collect(make_ctx(client, name="aruba_central_health://h1"))
+    assert client.paging[health.SITES_HEALTH_PATH] == "offset"
+    assert ("paginate", health.SITES_HEALTH_PATH, None, 1000) in client.calls
+    assert client.paging[health.ALERTS_PATH] == "cursor"
 
 
 class BrokenCheckpointer(FakeCheckpointer):
