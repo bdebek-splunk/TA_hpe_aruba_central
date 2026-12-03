@@ -1,6 +1,7 @@
 """Account REST handler: validates the API client against HPE SSO and Central before saving."""
 
 import logging
+import urllib.parse
 
 from solnlib import conf_manager, log
 from solnlib.credentials import CredentialManager
@@ -24,6 +25,45 @@ from aruba_central_common import (
 VALIDATION_PATH = "/network-monitoring/v1/aps"
 PLACEHOLDER = "******"
 FIELDS = ("base_url", "token_url", "client_id", "client_secret")
+# The stored secret is sent to the token URL and the token to the API base URL.
+# Changing either one requires the secret to be entered again.
+SECRET_BOUND_FIELDS = ("base_url", "token_url")
+LABELS = {"base_url": "the API Base URL", "token_url": "the Token URL"}
+
+
+def _is_kept(value):
+    return not value or value == PLACEHOLDER
+
+
+def _host(url):
+    try:
+        return urllib.parse.urlparse(url or "").hostname or "-"
+    except ValueError:
+        return "-"
+
+
+def _same_url(a, b):
+    return (a or "").strip().rstrip("/").lower() == (b or "").strip().rstrip("/").lower()
+
+
+def merge_stored_account(submitted, stored):
+    """Fill fields left empty or masked on edit from the stored account.
+
+    Raises RestError(400) if the stored secret would be reused with a different token URL
+    or API base URL. Otherwise anyone allowed to edit the account, but not to read the secret,
+    could send the secret (or a token) to a host of their choice.
+    """
+    account = dict(submitted)
+    secret_kept = _is_kept(account.get("client_secret"))
+    for k, v in account.items():
+        if _is_kept(v):
+            account[k] = stored.get(k) or ""
+    if secret_kept:
+        changed = [k for k in SECRET_BOUND_FIELDS if not _same_url(account.get(k), stored.get(k))]
+        if changed:
+            raise RestError(400, "Enter the client secret again when you change %s."
+                            % " or ".join(LABELS[k] for k in changed))
+    return account
 
 
 def _logger() -> logging.Logger:
@@ -84,18 +124,33 @@ class ArubaCentralAccountHandler(AdminExternalHandler):
         except Exception:
             return {}
 
+    def _audit(self, account, secret_entered):
+        """Fields shared by the audit lines. Hostnames only, never the secret."""
+        return "account=%s user=%s token_host=%s api_host=%s secret=%s" % (
+            self.callerArgs.id, getattr(self, "userName", None) or "unknown",
+            _host(account.get("token_url")), _host(account.get("base_url")),
+            "new" if secret_entered else "kept",
+        )
+
     def _validate(self, editing):
+        logger = _logger()
+        apply_log_level(logger, self.getSessionKey())
         account = {k: (self.payload.get(k) or "").strip() for k in FIELDS}
-        if editing and any(not v or v == PLACEHOLDER for v in account.values()):
-            stored = self._stored_account()
-            for k, v in account.items():
-                if not v or v == PLACEHOLDER:
-                    account[k] = stored.get(k, "")
+        secret_entered = not _is_kept(account["client_secret"])
+        if editing and any(_is_kept(v) for v in account.values()):
+            try:
+                account = merge_stored_account(account, self._stored_account())
+            except RestError:
+                logger.warning("action=account_change_rejected reason=secret_required %s",
+                               self._audit(account, secret_entered))
+                raise
         missing = [k for k, v in account.items() if not v]
         if missing:
             raise RestError(400, "Missing required field(s): %s" % ", ".join(missing))
-        logger = _logger()
-        apply_log_level(logger, self.getSessionKey())
+        # Logged before validation, so a save that sends the secret somewhere and then
+        # fails still leaves a trace.
+        logger.info("action=account_validation mode=%s %s",
+                    "edit" if editing else "create", self._audit(account, secret_entered))
         validate_account(account, proxies=get_proxies(logger, self.getSessionKey()), logger=logger)
 
     def _drop_cached_token(self):
@@ -114,7 +169,9 @@ class ArubaCentralAccountHandler(AdminExternalHandler):
         AdminExternalHandler.handleCreate(self, confInfo)
 
     def handleEdit(self, confInfo):
-        if self.payload.get("disabled") is None:
+        # Only a pure enable/disable toggle skips validation. A request that also changes
+        # connection fields must not bypass the checks by adding `disabled`.
+        if self.payload.get("disabled") is None or any(self.payload.get(k) for k in FIELDS):
             self._validate(editing=True)
             self._drop_cached_token()
         AdminExternalHandler.handleEdit(self, confInfo)

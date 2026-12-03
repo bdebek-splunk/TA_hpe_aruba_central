@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Editing an account and changing the API Base URL or the Token URL requires the client secret
+  to be entered again. Before, the stored secret was reused and sent to the new token URL, and a
+  token to the new API Base URL. A user allowed to edit accounts but not to read secrets could
+  use this to obtain them.
+- An enable/disable request that also contains connection fields is validated like a normal edit.
+- Every account save writes `action=account_validation` (INFO) with the user, the token and API hosts
+  and whether the secret was kept or newly entered. It is written before the token request.
+  A refused URL change writes `action=account_change_rejected` (WARNING).
+- The DEBUG line `action=request` includes the host.
+
 ## 1.3.0
 
 - Companion app is now `aruba_central_poc`. Install it as a new app

@@ -62,7 +62,7 @@ gateway (**base URL**) of the cluster.
 |---|---|---|
 | API Base URL | `https://de3.api.central.arubanetworks.com` | Exactly as shown on the API client page. Other clusters, e.g. `de1`, `de2`, `gb1`. |
 | Token URL | `https://sso.common.cloud.hpe.com/as/token.oauth2` | OAuth2 client credentials grant. |
-| Client ID / Client Secret | | The secret is stored encrypted in `storage/passwords`. |
+| Client ID / Client Secret | | The secret is stored encrypted in `storage/passwords`. When you edit the account and change the API Base URL or the Token URL, enter the secret again. |
 | Max requests per second | `2` | Applied per input. See [Sizing](#sizing-and-api-rate-limit). |
 
 Saving the account requests a token and calls `GET /network-monitoring/v1/aps?limit=1`. Typical messages:
@@ -73,6 +73,7 @@ Saving the account requests a token and calls `GET /network-monitoring/v1/aps?li
 | `Token accepted by SSO but rejected by the API ... belongs to the cluster ...` | Base URL is not the cluster of this API client. |
 | `API client has no permission for Network Monitoring (HTTP 403).` | Missing role/scope on the API client. |
 | `Cannot reach the token URL / API Base URL (DNS, proxy, TLS or timeout).` | Network, proxy or TLS problem. |
+| `Enter the client secret again when you change the API Base URL / the Token URL.` | The stored secret is only reused while both URLs stay the same. |
 
 ### Proxy and logging
 
@@ -168,9 +169,26 @@ Logs: `$SPLUNK_HOME/var/log/splunk/ta_hpe_aruba_central_<input type>_<input name
 `ta_hpe_aruba_central_account_validation.log`. The **Documentation** page in the add-on menu describes the
 account, the inputs and these logs. The **Dashboard** page shows ingestion and errors from the logs.
 
-`DEBUG` writes one line per HTTP request (`action=request` with method, path, status, duration and attempt)
-and never the token, the secret or a response body. `INFO` keeps the run summary. `WARNING` keeps retries
-only. `ERROR` keeps failures only. The same level applies to account validation.
+`DEBUG` writes one line per HTTP request (`action=request` with method, host, path, status, duration and
+attempt) and never the token, the secret or a response body. `INFO` keeps the run summary. `WARNING` keeps
+retries only. `ERROR` keeps failures only. The same level applies to account validation.
+
+Every account save writes an audit line to `ta_hpe_aruba_central_account_validation.log` before the
+token request, so it is kept even when validation fails:
+
+```
+action=account_validation mode=edit account=prod user=alice token_host=sso.common.cloud.hpe.com api_host=de3.api.central.arubanetworks.com secret=kept
+```
+
+`secret=kept` means the stored secret was reused, `secret=new` that one was entered. A change of the API
+Base URL or the Token URL without the secret is refused and logged as `WARNING`
+`action=account_change_rejected reason=secret_required` with the same fields. Unexpected hosts in either
+line are worth investigating:
+
+```
+index=_internal source=*ta_hpe_aruba_central_account_validation.log* action IN (account_validation, account_change_rejected)
+| stats count latest(_time) AS last BY user account token_host api_host secret
+```
 
 ```
 index=_internal source=*ta_hpe_aruba_central_* (log_level=ERROR OR log_level=WARNING)
