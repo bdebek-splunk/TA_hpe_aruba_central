@@ -72,19 +72,22 @@ def _logger() -> logging.Logger:
 
 def validate_account(account, proxies=None, logger=None, session=None):
     """Raise RestError(400) with a user-facing message if the account cannot read the API."""
-    client = ArubaCentralClient(
-        base_url=account["base_url"],
-        token_url=account["token_url"],
-        client_id=account["client_id"],
-        client_secret=account["client_secret"],
-        max_rps=1,
-        timeout=30,
-        proxies=proxies,
-        logger=logger,
-        session=session,
-        max_retries=1,
-        sleep=lambda _s: None,
-    )
+    try:
+        client = ArubaCentralClient(
+            base_url=account["base_url"],
+            token_url=account["token_url"],
+            client_id=account["client_id"],
+            client_secret=account["client_secret"],
+            max_rps=1,
+            timeout=30,
+            proxies=proxies,
+            logger=logger,
+            session=session,
+            max_retries=1,
+            sleep=lambda _s: None,
+        )
+    except ArubaCentralConnectionError as exc:  # unusable CA bundle
+        raise RestError(400, "%s. Check $SPLUNK_HOME/etc/splunk-launch.conf." % exc) from None
     try:
         client.access_token()
     except ArubaCentralAuthError as exc:

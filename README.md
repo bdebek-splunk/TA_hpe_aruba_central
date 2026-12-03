@@ -84,7 +84,10 @@ TLS-inspecting proxies: the add-on verifies certificates with its bundled CA lis
 corporate CA, add `REQUESTS_CA_BUNDLE=/path/to/ca-bundle.pem` to `$SPLUNK_HOME/etc/splunk-launch.conf` and
 restart. This affects every Python `requests` call of that Splunk instance; the bundle must therefore also
 contain the public CAs (e.g. append the corporate CA to a copy of the system bundle). TLS verification
-cannot be disabled in the add-on.
+cannot be disabled in the add-on. The bundle is used with and without a proxy configured in the add-on
+(`CURL_CA_BUNDLE` is read when `REQUESTS_CA_BUNDLE` is not set). If the file is missing or empty, saving
+the account and every input run fail with `CA bundle REQUESTS_CA_BUNDLE=<path> cannot be used: <reason>`.
+At `DEBUG`, the path in use is logged as `action=ca_bundle path=<path>`.
 
 ### Inputs (`Inputs`)
 
@@ -94,8 +97,8 @@ New inputs are created **disabled**; enable them after review.
 |---|---|---|---|
 | Wireless (APs and Swarms) | 60 s (60–86400) | `ceil(APs/1000) + ceil(swarms/100)` | `aruba:central:ap`, `aruba:central:swarm` |
 | AP Throughput | 900 s (60–10800) | `ceil(online APs/1000) + online APs` | `aruba:central:ap_throughput` |
-| Inventory (Devices) | 3600 s (300–86400) | `ceil(inventory/100) + ceil(devices/100)` | `aruba:central:device_inventory`, `aruba:central:device` |
-| Site Health and Alerts | 300 s (60–86400) | `ceil(sites/100) + ceil(alerts/50)` | `aruba:central:site_health`, `aruba:central:alert` |
+| Inventory (Devices) | 3600 s (300–86400) | `ceil(inventory/1000) + ceil(devices/1000)` | `aruba:central:device_inventory`, `aruba:central:device` |
+| Site Health and Alerts | 300 s (60–86400) | `ceil(sites/1000) + ceil(alerts/100)` | `aruba:central:site_health`, `aruba:central:alert` |
 
 CPU and memory are `cpuUtilization` and `memoryUtilization` on each access point, collected by the Wireless
 input. They are a point-in-time snapshot, so the default interval is 60 seconds.

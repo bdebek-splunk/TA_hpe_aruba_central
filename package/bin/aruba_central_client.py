@@ -5,6 +5,7 @@ No Splunk imports here so that the module can be unit tested standalone.
 
 import email.utils
 import logging
+import os
 import random
 import threading
 import time
@@ -17,6 +18,10 @@ USER_AGENT = "TA_hpe_aruba_central/1.0"
 TOKEN_REFRESH_MARGIN_S = 300
 MAX_RETRY_AFTER_S = 120
 MAX_PAGES = 10000
+PAGING_CURSOR = "cursor"
+PAGING_OFFSET = "offset"
+# Same variables and order as requests uses when trust_env is True.
+CA_BUNDLE_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
 
 
 class ArubaCentralError(Exception):
@@ -85,6 +90,38 @@ def _retry_after_seconds(value: Optional[str], now: float) -> Optional[float]:
     return max(0.0, parsed.timestamp() - now)
 
 
+def _ca_bundle_from_env() -> Optional[str]:
+    """CA bundle path from REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE; None if neither is set.
+
+    Raises ArubaCentralConnectionError if the path is set but cannot be used, instead of
+    letting requests fail later with an unclear TLS error or an OSError.
+    """
+    name = next((n for n in CA_BUNDLE_ENV_VARS if os.environ.get(n)), None)
+    if name is None:
+        return None
+    path = os.environ[name]
+    if os.path.isdir(path):  # directory prepared with c_rehash, also accepted by requests
+        return path
+    try:
+        with open(path, "rb") as bundle:
+            if bundle.read(1):
+                return path
+        problem = "the file is empty"
+    except OSError as exc:
+        problem = exc.strerror or type(exc).__name__
+    raise ArubaCentralConnectionError("CA bundle %s=%s cannot be used: %s" % (name, path, problem))
+
+
+def _as_int(value: Any) -> Optional[int]:
+    """Integer from a JSON number or numeric string; None if absent or not numeric."""
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _error_detail(response: requests.Response) -> str:
     try:
         body = response.json()
@@ -128,7 +165,14 @@ class ArubaCentralClient:
         self._session.headers.update({"User-Agent": USER_AGENT, "Accept": "application/json"})
         if proxies:
             self._session.proxies.update(proxies)
+            # Keeps HTTP(S)_PROXY and NO_PROXY from overriding the configured proxy. It also
+            # stops requests from reading the CA bundle variables, so they are applied below.
             self._session.trust_env = False
+        # Applied with and without a proxy, so a bad path gives the same clear error in both cases.
+        ca_bundle = _ca_bundle_from_env()
+        if ca_bundle:
+            self._session.verify = ca_bundle
+            self._logger.debug("action=ca_bundle path=%s", ca_bundle)
         self._max_retries = max_retries
         self._sleep = sleep
         self._clock = clock
@@ -274,24 +318,51 @@ class ArubaCentralClient:
             )
 
     def paginate(self, path: str, params: Optional[Dict[str, Any]] = None,
-                 limit: int = 100) -> Iterator[Dict[str, Any]]:
-        """Yield all items of a cursor-paginated list endpoint ({items, count, total, next})."""
+                 limit: int = 100, paging: str = PAGING_CURSOR) -> Iterator[Dict[str, Any]]:
+        """Yield all items of a paginated list endpoint.
+
+        paging="cursor": response {items, count, total, next}; `next` is sent back unchanged.
+        paging="offset": response {items, count, total, offset}; `offset` advances by the items received
+        (not by `limit`, because the server may return fewer items than requested).
+        """
+        if paging not in (PAGING_CURSOR, PAGING_OFFSET):
+            raise ValueError("paging must be %r or %r" % (PAGING_CURSOR, PAGING_OFFSET))
         base_params = dict(params or {})
         base_params["limit"] = limit
         cursor = None
         seen_cursors = set()
+        offset = 0
+        previous_items = None
         for _page in range(MAX_PAGES):
             page_params = dict(base_params)
-            if cursor is not None:
+            if paging == PAGING_OFFSET:
+                page_params["offset"] = offset
+            elif cursor is not None:
                 page_params["next"] = cursor
             body = self.get_json(path, page_params)
             if not isinstance(body, dict):
                 raise ArubaCentralApiError("Unexpected response type from %s" % path, 200, path)
             items = body.get("items") or []
+            if not items:
+                return
+            if paging == PAGING_OFFSET and items == previous_items:
+                # The server ignored `offset`: stop before yielding the same page twice.
+                self._logger.warning("action=pagination_stopped reason=repeated_page path=%s offset=%d",
+                                     path, offset)
+                return
             for item in items:
                 yield item
+
+            if paging == PAGING_OFFSET:
+                previous_items = items
+                offset += len(items)
+                total = _as_int(body.get("total"))
+                if total is not None and offset >= total:
+                    return
+                continue
+
             cursor = body.get("next")
-            if cursor in (None, "") or not items:
+            if cursor in (None, ""):
                 return
             if cursor in seen_cursors:
                 self._logger.warning("action=pagination_stopped reason=repeated_cursor path=%s", path)

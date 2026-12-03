@@ -7,7 +7,7 @@ from aruba_central_common import run_inputs, snapshot_endpoint
 AP_PATH = "/network-monitoring/v1/aps"
 SWARM_PATH = "/network-monitoring/v1/swarms"
 AP_PAGE_SIZE = 1000
-SWARM_PAGE_SIZE = 100
+SWARM_PAGE_SIZE = 1000
 
 
 def collect(ctx) -> None:

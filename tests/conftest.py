@@ -73,6 +73,7 @@ class FakeSession:
         self.headers = {}
         self.proxies = {}
         self.trust_env = True
+        self.verify = True
         self.token_responses = list(token_responses or [])
         self.get_responses = list(get_responses or [])
         self.posts = []
@@ -101,6 +102,13 @@ def token_ok(token="tok-1", expires_in=7199):
 @pytest.fixture
 def fake_session_cls():
     return FakeSession
+
+
+@pytest.fixture(autouse=True)
+def _no_ca_bundle_env(monkeypatch):
+    """A CA bundle variable set on the developer's machine must not change test results."""
+    for name in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
