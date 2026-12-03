@@ -87,6 +87,9 @@ for st in ap swarm ap_throughput device device_inventory site_health alert; do
   printf "%-32s %s\n" "aruba:central:$st" "${n:-0}"
   [ "${n:-0}" -gt 0 ] || fail=1
 done
+sites=$(search 'search index=main sourcetype=aruba:central:site_health | stats dc(siteName)' | tr -d '"')
+echo "distinct sites (expect 3):      ${sites:-0}"
+[ "${sites:-0}" = 3 ] || fail=1
 dups=$(search 'search index=main sourcetype=aruba:central:ap_throughput | stats count by serialNumber _time | where count>1 | stats count' | tr -d '"')
 echo "duplicate throughput samples:   ${dups:-0}"
 [ "${dups:-0}" = 0 ] || fail=1

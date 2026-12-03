@@ -93,8 +93,8 @@ New inputs are created **disabled**; enable them after review.
 |---|---|---|---|
 | Wireless (APs and Swarms) | 60 s (60–86400) | `ceil(APs/1000) + ceil(swarms/100)` | `aruba:central:ap`, `aruba:central:swarm` |
 | AP Throughput | 900 s (60–10800) | `ceil(online APs/1000) + online APs` | `aruba:central:ap_throughput` |
-| Inventory (Devices) | 3600 s (300–86400) | `ceil(inventory/100) + ceil(devices/100)` | `aruba:central:device_inventory`, `aruba:central:device` |
-| Site Health and Alerts | 300 s (60–86400) | `ceil(sites/100) + ceil(alerts/50)` | `aruba:central:site_health`, `aruba:central:alert` |
+| Inventory (Devices) | 3600 s (300–86400) | `ceil(inventory/1000) + ceil(devices/1000)` | `aruba:central:device_inventory`, `aruba:central:device` |
+| Site Health and Alerts | 300 s (60–86400) | `ceil(sites/1000) + ceil(alerts/100)` | `aruba:central:site_health`, `aruba:central:alert` |
 
 CPU and memory are `cpuUtilization` and `memoryUtilization` on each access point, collected by the Wireless
 input. They are a point-in-time snapshot, so the default interval is 60 seconds.

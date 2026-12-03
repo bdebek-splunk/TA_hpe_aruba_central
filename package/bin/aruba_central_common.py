@@ -19,6 +19,7 @@ from aruba_central_client import (
     ArubaCentralAuthError,
     ArubaCentralClient,
     ArubaCentralConnectionError,
+    PAGING_CURSOR,
     TokenStore,
 )
 
@@ -270,11 +271,12 @@ class InputContext:
             self.logger.error('exc_l="%s" %s%s', label, msg, describe_exception(exc))
 
 
-def snapshot_endpoint(ctx: InputContext, path: str, sourcetype: str, limit: int) -> None:
+def snapshot_endpoint(ctx: InputContext, path: str, sourcetype: str, limit: int,
+                      paging: str = PAGING_CURSOR) -> None:
     """Collect a list endpoint as a snapshot: one event per item, _time = poll time."""
     poll_time = time.time()
     try:
-        ctx.write(sourcetype, ctx.client.paginate(path, limit=limit), lambda _r: poll_time)
+        ctx.write(sourcetype, ctx.client.paginate(path, limit=limit, paging=paging), lambda _r: poll_time)
     except Exception as exc:
         ctx.log_error(exc, path)
 

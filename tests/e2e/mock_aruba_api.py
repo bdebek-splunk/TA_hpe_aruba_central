@@ -58,7 +58,12 @@ DEVICES = [{"serialNumber": a["serialNumber"], "deviceName": a["deviceName"], "d
 INVENTORY = [{"serialNumber": a["serialNumber"], "macAddress": a["macAddress"], "model": a["model"],
               "partNumber": a["partNumber"], "deviceType": "ACCESS_POINT", "id": a["serialNumber"]}
              for a in APS]
-SITES_HEALTH = [{"siteId": "1120972196", "siteName": "e2e-site", "health": "GOOD", "id": "1120972196"}]
+# More sites than PAGE_SIZE so the offset pagination of sites-health is exercised.
+SITES_HEALTH = [
+    {"siteId": "1120972196", "siteName": "e2e-site", "health": "GOOD", "id": "1120972196"},
+    {"siteId": "1120972197", "siteName": "e2e-site-2", "health": "FAIR", "id": "1120972197"},
+    {"siteId": "1120972198", "siteName": "e2e-site-3", "health": "POOR", "id": "1120972198"},
+]
 ALERTS = [
     {"id": "alert-1", "summary": "AP e2e-ap-03 is down", "severity": "Major", "status": "Active",
      "createdAt": "2026-11-12T08:00:00Z", "deviceSerialNumber": "AP00000003"},
@@ -73,6 +78,8 @@ LISTS = {
     "/network-monitoring/v1/sites-health": SITES_HEALTH,
     "/network-notifications/v1/alerts": ALERTS,
 }
+# Documented as offset/limit pagination ({items, count, total, offset}, no `next`).
+OFFSET_PAGED = {"/network-monitoring/v1/sites-health"}
 TREND_RE = re.compile(r"^/network-monitoring/v1/aps/([^/]+)/throughput-trends$")
 TIME_FILTER_RE = re.compile(r"timestamp gt (\S+) and timestamp lt (\S+)")
 
@@ -153,8 +160,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"message": "Not found"})
         if "status eq 'ONLINE'" in query.get("filter", [""])[0]:
             items = [i for i in items if i.get("status") == "ONLINE"]
-        offset = int(query.get("next", ["0"])[0] or 0)
         size = min(PAGE_SIZE, int(query.get("limit", [PAGE_SIZE])[0]))
+        if url.path in OFFSET_PAGED:
+            offset = int(query.get("offset", ["0"])[0] or 0)
+            page = items[offset:offset + size]
+            return self._send(200, {"items": page, "count": len(page), "total": len(items), "offset": offset})
+        offset = int(query.get("next", ["0"])[0] or 0)
         page = items[offset:offset + size]
         nxt = str(offset + size) if offset + size < len(items) else None
         return self._send(200, {"items": page, "count": len(page), "total": len(items), "next": nxt})
