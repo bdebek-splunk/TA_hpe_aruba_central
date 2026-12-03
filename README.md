@@ -223,6 +223,10 @@ Until step 2 is done, inputs log `Authentication Error` and collect nothing; the
 afterwards (verified in the end-to-end test). Secrets used for testing or shared in tickets/chats must be
 rotated after the test.
 
+Only `admin` and `sc_admin` can read the add-on's entries in `storage/passwords` (client secrets, proxy
+password, cached tokens), set by `[passwords]` in `metadata/default.meta`. Other roles with
+`list_storage_passwords` do not see them. Splunk admins and code running as admin can still read them.
+
 ## Verify against a real tenant
 
 `tools/probe_aruba_central.py` is a read-only probe (Python standard library only, only GET requests plus

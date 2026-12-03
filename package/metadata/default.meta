@@ -1,0 +1,13 @@
+# Application-level permissions (same as the default UCC generates)
+
+[]
+owner = admin
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+# storage/passwords entries of this add-on: client secrets, the proxy password and the
+# cached access tokens. Without this stanza they inherit read : [ * ], so every role with
+# list_storage_passwords can read them in clear text.
+[passwords]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+export = none

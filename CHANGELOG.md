@@ -25,6 +25,9 @@
 - `REQUESTS_CA_BUNDLE` is used when a proxy is configured in the add-on. Before, configuring a
   proxy made the add-on ignore it, so a TLS-inspecting proxy failed with `SSLError` even with the
   corporate CA in the bundle. A missing or empty bundle file is now reported with its path.
+- Only `admin` and `sc_admin` can read the add-on's `storage/passwords` entries (client secrets,
+  proxy password, cached tokens). Before, the generated `default.meta` gave read to everyone, so
+  any role with `list_storage_passwords` could read them in clear text through the REST API.
 
 ## 1.3.0
 
