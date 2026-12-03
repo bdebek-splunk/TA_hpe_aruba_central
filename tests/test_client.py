@@ -1,3 +1,5 @@
+import re
+
 import pytest
 import requests
 
@@ -240,6 +242,73 @@ def test_proxies_disable_env_proxies(make_client):
     make_client(session, proxies={"https": "http://p:3128"})
     assert session.proxies == {"https": "http://p:3128"}
     assert session.trust_env is False
+
+
+PROXY = {"https": "http://p:3128"}
+API_URL = "https://de3.api.central.arubanetworks.com/network-monitoring/v1/aps"
+
+
+@pytest.fixture
+def ca_file(tmp_path):
+    path = tmp_path / "corp-ca.pem"
+    path.write_text("-----BEGIN CERTIFICATE-----\n")
+    return str(path)
+
+
+def _effective_verify(client):
+    """What requests itself would use for verify on a real request."""
+    return client._session.merge_environment_settings(API_URL, {}, None, None, None)["verify"]
+
+
+@pytest.mark.parametrize("proxies", [PROXY, None], ids=["proxy", "no_proxy"])
+def test_requests_ca_bundle_is_used(make_client, monkeypatch, ca_file, proxies):
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", ca_file)
+    client = make_client(requests.Session(), proxies=proxies)
+    assert _effective_verify(client) == ca_file
+
+
+def test_curl_ca_bundle_used_when_requests_ca_bundle_empty(make_client, monkeypatch, ca_file):
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "")
+    monkeypatch.setenv("CURL_CA_BUNDLE", ca_file)
+    assert _effective_verify(make_client(requests.Session(), proxies=PROXY)) == ca_file
+
+
+def test_requests_ca_bundle_wins_over_curl(make_client, monkeypatch, ca_file, tmp_path):
+    other = tmp_path / "other.pem"
+    other.write_text("x")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", ca_file)
+    monkeypatch.setenv("CURL_CA_BUNDLE", str(other))
+    assert make_client(FakeSession(), proxies=PROXY)._session.verify == ca_file
+
+
+def test_ca_bundle_directory_is_accepted(make_client, monkeypatch, tmp_path):
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path))
+    assert make_client(FakeSession(), proxies=PROXY)._session.verify == str(tmp_path)
+
+
+def test_no_ca_bundle_keeps_default_verification(make_client):
+    assert _effective_verify(make_client(requests.Session(), proxies=PROXY)) is True
+
+
+@pytest.mark.parametrize("content,reason", [(None, "No such file"), ("", "the file is empty")],
+                         ids=["missing", "empty"])
+def test_unusable_ca_bundle_raises_clear_error(make_client, monkeypatch, tmp_path, content, reason):
+    path = tmp_path / "ca.pem"
+    if content is not None:
+        path.write_text(content)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(path))
+    expected = "REQUESTS_CA_BUNDLE=%s cannot be used: %s" % (path, reason)
+    with pytest.raises(ArubaCentralConnectionError, match=re.escape(expected)):
+        make_client(FakeSession(), proxies=PROXY)
+
+
+def test_ca_bundle_path_logged_at_debug(make_client, monkeypatch, ca_file, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", ca_file)
+    make_client(FakeSession(), proxies=PROXY)
+    assert "action=ca_bundle path=%s" % ca_file in caplog.text
 
 
 def test_rate_limiter_spaces_requests():
