@@ -195,18 +195,130 @@ def _bare_account_handler(payload, stored=None):
     return h
 
 
-def test_edit_with_placeholder_uses_stored_secret(monkeypatch):
+@pytest.fixture
+def captured_validation(monkeypatch):
     captured = {}
     monkeypatch.setattr(acct, "_logger", lambda: logging.getLogger("t"))
+    monkeypatch.setattr(acct, "apply_log_level", lambda logger, sk: None)
     monkeypatch.setattr(acct, "get_proxies", lambda logger, sk: None)
     monkeypatch.setattr(acct, "validate_account", lambda account, **k: captured.update(account))
+    return captured
+
+
+def test_edit_with_placeholder_uses_stored_secret(captured_validation):
     payload = dict(ACCOUNT, client_secret="******")
-    _bare_account_handler(payload, stored={"client_secret": "real"})._validate(editing=True)
-    assert captured["client_secret"] == "real"
+    _bare_account_handler(payload, stored=dict(ACCOUNT, client_secret="real"))._validate(editing=True)
+    assert captured_validation["client_secret"] == "real"
 
 
-def test_create_requires_all_fields(monkeypatch):
-    monkeypatch.setattr(acct, "get_proxies", lambda logger, sk: None)
+@pytest.mark.parametrize("field,label", [
+    ("token_url", "Token URL"),
+    ("base_url", "API Base URL"),
+])
+@pytest.mark.parametrize("kept_secret", ["******", ""])
+def test_edit_changing_url_requires_secret(captured_validation, field, label, kept_secret):
+    payload = dict(ACCOUNT, client_secret=kept_secret, **{field: "https://attacker.example.com/x"})
+    handler = _bare_account_handler(payload, stored=dict(ACCOUNT, client_secret="real"))
+    with pytest.raises(RestError, match="Enter the client secret again when you change the %s" % label):
+        handler._validate(editing=True)
+    assert captured_validation == {}
+
+
+def test_edit_changing_both_urls_names_both(captured_validation):
+    payload = dict(ACCOUNT, client_secret="******", base_url="https://a.example.com",
+                   token_url="https://b.example.com/token")
+    with pytest.raises(RestError, match="API Base URL or the Token URL"):
+        _bare_account_handler(payload, stored=dict(ACCOUNT, client_secret="real"))._validate(editing=True)
+
+
+def test_edit_changing_url_with_new_secret_is_validated(captured_validation):
+    payload = dict(ACCOUNT, client_secret="new", token_url="https://other.example.com/token")
+    _bare_account_handler(payload, stored=dict(ACCOUNT, client_secret="real"))._validate(editing=True)
+    assert captured_validation["client_secret"] == "new"
+    assert captured_validation["token_url"] == "https://other.example.com/token"
+
+
+def test_edit_url_cosmetic_difference_keeps_secret(captured_validation):
+    payload = dict(ACCOUNT, client_secret="******", base_url=ACCOUNT["base_url"].upper() + "/")
+    _bare_account_handler(payload, stored=dict(ACCOUNT, client_secret="real"))._validate(editing=True)
+    assert captured_validation["client_secret"] == "real"
+
+
+def test_edit_omitted_urls_are_taken_from_stored(captured_validation):
+    payload = {"client_id": ACCOUNT["client_id"], "client_secret": "******"}
+    _bare_account_handler(payload, stored=dict(ACCOUNT, client_secret="real"))._validate(editing=True)
+    assert captured_validation["base_url"] == ACCOUNT["base_url"]
+    assert captured_validation["token_url"] == ACCOUNT["token_url"]
+    assert captured_validation["client_secret"] == "real"
+
+
+def test_validation_writes_audit_line(captured_validation, caplog):
+    caplog.set_level(logging.INFO, logger="t")
+    h = _bare_account_handler(dict(ACCOUNT, client_secret="******"), stored=dict(ACCOUNT, client_secret="real"))
+    h.userName = "alice"
+    h._validate(editing=True)
+    assert ("action=account_validation mode=edit account=acc user=alice "
+            "token_host=sso.common.cloud.hpe.com api_host=de3.api.central.arubanetworks.com "
+            "secret=kept") in caplog.text
+    assert "real" not in caplog.text
+
+
+def test_create_audit_line_marks_new_secret(captured_validation, caplog):
+    caplog.set_level(logging.INFO, logger="t")
+    _bare_account_handler(dict(ACCOUNT))._validate(editing=False)
+    assert "action=account_validation mode=create account=acc user=unknown" in caplog.text
+    assert "secret=new" in caplog.text
+    assert ACCOUNT["client_secret"] not in caplog.text.replace("secret=", "")
+
+
+def test_rejected_url_change_is_logged_as_warning(captured_validation, caplog):
+    caplog.set_level(logging.INFO, logger="t")
+    payload = dict(ACCOUNT, client_secret="******", token_url="https://evil.example.com/token")
+    h = _bare_account_handler(payload, stored=dict(ACCOUNT, client_secret="real"))
+    h.userName = "mallory"
+    with pytest.raises(RestError):
+        h._validate(editing=True)
+    [record] = [r for r in caplog.records if "account_change_rejected" in r.getMessage()]
+    assert record.levelno == logging.WARNING
+    assert "user=mallory token_host=evil.example.com api_host=" in record.getMessage()
+    assert record.getMessage().endswith("secret=kept")
+    assert "account_validation" not in caplog.text
+    assert "real" not in caplog.text
+
+
+@pytest.mark.parametrize("url,host", [
+    ("https://u:pw@sso.example.com:8443/t", "sso.example.com"),
+    ("", "-"),
+    ("https://[broken", "-"),
+])
+def test_host_helper(url, host):
+    assert acct._host(url) == host
+
+
+def _edit_handler(monkeypatch, payload):
+    calls = []
+    h = _bare_account_handler(payload, stored=dict(ACCOUNT, client_secret="real"))
+    h._validate = lambda editing: calls.append("validate")
+    h._drop_cached_token = lambda: calls.append("drop_token")
+    monkeypatch.setattr(acct.AdminExternalHandler, "handleEdit", lambda self, conf: calls.append("save"))
+    h.handleEdit(None)
+    return calls
+
+
+def test_enable_disable_toggle_skips_validation(monkeypatch):
+    assert _edit_handler(monkeypatch, {"disabled": "1"}) == ["save"]
+
+
+def test_toggle_with_connection_fields_is_validated(monkeypatch):
+    payload = {"disabled": "0", "token_url": "https://attacker.example.com/token"}
+    assert _edit_handler(monkeypatch, payload) == ["validate", "drop_token", "save"]
+
+
+def test_regular_edit_is_validated(monkeypatch):
+    assert _edit_handler(monkeypatch, dict(ACCOUNT)) == ["validate", "drop_token", "save"]
+
+
+def test_create_requires_all_fields(captured_validation):
     with pytest.raises(RestError, match="client_secret"):
         _bare_account_handler(dict(ACCOUNT, client_secret=""))._validate(editing=False)
 

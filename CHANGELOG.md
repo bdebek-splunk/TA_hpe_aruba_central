@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Editing an account and changing the API Base URL or the Token URL requires the client secret
+  to be entered again. Before, the stored secret was reused and sent to the new token URL, and a
+  token to the new API Base URL. A user allowed to edit accounts but not to read secrets could
+  use this to obtain them.
+- An enable/disable request that also contains connection fields is validated like a normal edit.
+- Every account save writes `action=account_validation` (INFO) with the user, the token and API hosts
+  and whether the secret was kept or newly entered. It is written before the token request.
+  A refused URL change writes `action=account_change_rejected` (WARNING).
+- The DEBUG line `action=request` includes the host.
+- Editing an account and changing the API Base URL or the Token URL requires the client secret
+  to be entered again. Before, the stored secret was reused and sent to the new token URL, and a
+  token to the new API Base URL. A user allowed to edit accounts but not to read secrets could
+  use this to obtain them.
+- An enable/disable request that also contains connection fields is validated like a normal edit.
+- Every account save writes `action=account_validation` (INFO) with the user, the token and API hosts
+  and whether the secret was kept or newly entered. It is written before the token request.
+  A refused URL change writes `action=account_change_rejected` (WARNING).
+- The DEBUG line `action=request` includes the host.
 - Site Health collects every site. `sites-health` uses offset pagination, and the input stopped after
   the first page (100 sites). It now pages by `offset` with 1000 sites per request.
 - `REQUESTS_CA_BUNDLE` is used when a proxy is configured in the add-on. Before, configuring a

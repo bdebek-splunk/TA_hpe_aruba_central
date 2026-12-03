@@ -341,8 +341,10 @@ def test_request_line_is_debug_only(make_client, caplog):
     logger.setLevel(logging.DEBUG)
     caplog.set_level(logging.DEBUG)
     make_client(session, logger=logger).get_json("/network-monitoring/v1/aps", {"limit": 1})
-    assert "action=request method=GET path=/network-monitoring/v1/aps status=200" in caplog.text
-    assert "action=request method=POST path=/as/token.oauth2 status=200" in caplog.text
+    assert ("action=request method=GET host=de3.api.central.arubanetworks.com "
+            "path=/network-monitoring/v1/aps status=200") in caplog.text
+    assert ("action=request method=POST host=sso.common.cloud.hpe.com "
+            "path=/as/token.oauth2 status=200") in caplog.text
     assert "SUPERTOKEN" not in caplog.text
     assert "secret" not in caplog.text
 
@@ -376,3 +378,23 @@ def test_secret_and_token_not_logged(make_client, caplog):
     make_client(session).get_json("/a")
     assert "SUPERTOKEN" not in caplog.text
     assert "secret" not in caplog.text
+
+
+def test_request_line_never_logs_url_credentials(fake_session_cls, caplog):
+    import logging
+
+    from aruba_central_client import ArubaCentralClient
+
+    logger = logging.getLogger("aruba_request_userinfo")
+    logger.setLevel(logging.DEBUG)
+    caplog.set_level(logging.DEBUG)
+    session = fake_session_cls([token_ok()], [FakeResponse(200, {"items": []})])
+    ArubaCentralClient(
+        base_url="https://u:pw@api.example.com:8443",
+        token_url="https://u:pw@sso.example.com/as/token.oauth2",
+        client_id="cid", client_secret="secret", max_rps=10, logger=logger,
+        session=session, sleep=lambda _s: None,
+    ).get_json("/x")
+    assert "host=api.example.com path=/x" in caplog.text
+    assert "host=sso.example.com path=/as/token.oauth2" in caplog.text
+    assert "pw" not in caplog.text

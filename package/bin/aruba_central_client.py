@@ -153,6 +153,9 @@ class ArubaCentralClient:
     ):
         self.base_url = base_url.rstrip("/")
         self.token_url = token_url
+        # Hostnames only: netloc could carry user:password@.
+        self._api_host = urllib.parse.urlparse(self.base_url).hostname or ""
+        self._token_host = urllib.parse.urlparse(token_url).hostname or ""
         self._client_id = client_id
         self._client_secret = client_secret
         self._timeout = timeout
@@ -201,11 +204,11 @@ class ArubaCentralClient:
                 timeout=self._timeout,
             )
         except requests.exceptions.RequestException as exc:
-            self._log_request("POST", token_path, type(exc).__name__, started, 0)
+            self._log_request("POST", self._token_host, token_path, type(exc).__name__, started, 0)
             raise ArubaCentralConnectionError(
                 "Token request to %s failed: %s" % (self.token_url, type(exc).__name__)
             ) from exc
-        self._log_request("POST", token_path, response.status_code, started, 0)
+        self._log_request("POST", self._token_host, token_path, response.status_code, started, 0)
         if response.status_code in (400, 401, 403):
             raise ArubaCentralAuthError(
                 "Token request rejected (HTTP %s): %s" % (response.status_code, _error_detail(response))
@@ -248,12 +251,12 @@ class ArubaCentralClient:
     def _backoff(self, attempt: int) -> float:
         return min(60.0, 2.0 ** attempt) + random.uniform(0, 0.5)
 
-    def _log_request(self, method, path, status, started, attempt):
+    def _log_request(self, method, host, path, status, started, attempt):
         """One debug line per HTTP call. Never includes the token, the secret or the body."""
         duration_ms = int(max(0.0, self._clock() - started) * 1000)
         self._logger.debug(
-            "action=request method=%s path=%s status=%s duration_ms=%d attempt=%d",
-            method, path, status, duration_ms, attempt + 1,
+            "action=request method=%s host=%s path=%s status=%s duration_ms=%d attempt=%d",
+            method, host, path, status, duration_ms, attempt + 1,
         )
 
     def get_json(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
@@ -273,7 +276,7 @@ class ArubaCentralClient:
                     timeout=self._timeout,
                 )
             except requests.exceptions.RequestException as exc:
-                self._log_request("GET", path, type(exc).__name__, started, attempt)
+                self._log_request("GET", self._api_host, path, type(exc).__name__, started, attempt)
                 if attempt >= self._max_retries:
                     raise ArubaCentralConnectionError(
                         "GET %s failed after %d attempts: %s" % (path, attempt + 1, type(exc).__name__)
@@ -286,7 +289,7 @@ class ArubaCentralClient:
                 continue
 
             status = response.status_code
-            self._log_request("GET", path, status, started, attempt)
+            self._log_request("GET", self._api_host, path, status, started, attempt)
             if status == 200:
                 try:
                     return response.json()
