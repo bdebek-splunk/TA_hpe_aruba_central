@@ -83,7 +83,10 @@ TLS-inspecting proxies: the add-on verifies certificates with its bundled CA lis
 corporate CA, add `REQUESTS_CA_BUNDLE=/path/to/ca-bundle.pem` to `$SPLUNK_HOME/etc/splunk-launch.conf` and
 restart. This affects every Python `requests` call of that Splunk instance; the bundle must therefore also
 contain the public CAs (e.g. append the corporate CA to a copy of the system bundle). TLS verification
-cannot be disabled in the add-on.
+cannot be disabled in the add-on. The bundle is used with and without a proxy configured in the add-on
+(`CURL_CA_BUNDLE` is read when `REQUESTS_CA_BUNDLE` is not set). If the file is missing or empty, saving
+the account and every input run fail with `CA bundle REQUESTS_CA_BUNDLE=<path> cannot be used: <reason>`.
+At `DEBUG`, the path in use is logged as `action=ca_bundle path=<path>`.
 
 ### Inputs (`Inputs`)
 

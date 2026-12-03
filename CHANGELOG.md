@@ -4,6 +4,9 @@
 
 - Site Health collects every site. `sites-health` uses offset pagination, and the input stopped after
   the first page (100 sites). It now pages by `offset` with 1000 sites per request.
+- `REQUESTS_CA_BUNDLE` is used when a proxy is configured in the add-on. Before, configuring a
+  proxy made the add-on ignore it, so a TLS-inspecting proxy failed with `SSLError` even with the
+  corporate CA in the bundle. A missing or empty bundle file is now reported with its path.
 
 ## 1.3.0
 

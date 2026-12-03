@@ -223,6 +223,14 @@ def test_validate_account_end_to_end_with_fake_session():
     acct.validate_account(ACCOUNT, session=session)
 
 
+def test_validate_account_reports_unusable_ca_bundle(monkeypatch, tmp_path):
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / "missing.pem"))
+    session = FakeSession([token_ok()], [FakeResponse(200, {"items": []})])
+    with pytest.raises(RestError, match="REQUESTS_CA_BUNDLE=.*missing.pem cannot be used.*splunk-launch.conf"):
+        acct.validate_account(ACCOUNT, proxies={"https": "http://p:3128"}, session=session)
+    assert session.posts == []
+
+
 def test_checkpoint_handler_deletes_key(monkeypatch):
     deleted = []
 

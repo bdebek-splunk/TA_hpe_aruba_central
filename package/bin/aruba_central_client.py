@@ -5,6 +5,7 @@ No Splunk imports here so that the module can be unit tested standalone.
 
 import email.utils
 import logging
+import os
 import random
 import threading
 import time
@@ -19,6 +20,8 @@ MAX_RETRY_AFTER_S = 120
 MAX_PAGES = 10000
 PAGING_CURSOR = "cursor"
 PAGING_OFFSET = "offset"
+# Same variables and order as requests uses when trust_env is True.
+CA_BUNDLE_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
 
 
 class ArubaCentralError(Exception):
@@ -87,6 +90,28 @@ def _retry_after_seconds(value: Optional[str], now: float) -> Optional[float]:
     return max(0.0, parsed.timestamp() - now)
 
 
+def _ca_bundle_from_env() -> Optional[str]:
+    """CA bundle path from REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE; None if neither is set.
+
+    Raises ArubaCentralConnectionError if the path is set but cannot be used, instead of
+    letting requests fail later with an unclear TLS error or an OSError.
+    """
+    name = next((n for n in CA_BUNDLE_ENV_VARS if os.environ.get(n)), None)
+    if name is None:
+        return None
+    path = os.environ[name]
+    if os.path.isdir(path):  # directory prepared with c_rehash, also accepted by requests
+        return path
+    try:
+        with open(path, "rb") as bundle:
+            if bundle.read(1):
+                return path
+        problem = "the file is empty"
+    except OSError as exc:
+        problem = exc.strerror or type(exc).__name__
+    raise ArubaCentralConnectionError("CA bundle %s=%s cannot be used: %s" % (name, path, problem))
+
+
 def _as_int(value: Any) -> Optional[int]:
     """Integer from a JSON number or numeric string; None if absent or not numeric."""
     if isinstance(value, bool):
@@ -137,7 +162,14 @@ class ArubaCentralClient:
         self._session.headers.update({"User-Agent": USER_AGENT, "Accept": "application/json"})
         if proxies:
             self._session.proxies.update(proxies)
+            # Keeps HTTP(S)_PROXY and NO_PROXY from overriding the configured proxy. It also
+            # stops requests from reading the CA bundle variables, so they are applied below.
             self._session.trust_env = False
+        # Applied with and without a proxy, so a bad path gives the same clear error in both cases.
+        ca_bundle = _ca_bundle_from_env()
+        if ca_bundle:
+            self._session.verify = ca_bundle
+            self._logger.debug("action=ca_bundle path=%s", ca_bundle)
         self._max_retries = max_retries
         self._sleep = sleep
         self._clock = clock
