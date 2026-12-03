@@ -73,6 +73,15 @@ create_input() {  # type interval [extra -d args]
   fi
   rest "$B/TA_hpe_aruba_central_$type/e2e_${type#aruba_central_}" -d disabled=0 >/dev/null
 }
+# Invalid input fields are refused by the REST handlers, not only by the UI.
+code=$(rest "$B/TA_hpe_aruba_central_aruba_central_ap_throughput" -d name=e2e_bad_iface -d account=e2e \
+  -d index=main -d interval=300 -d interface_type=ETHERNET)
+[ "$code" = 400 ] || { echo "FAIL: invalid interface_type returned $code, expected 400" >&2; exit 1; }
+code=$(rest "$B/TA_hpe_aruba_central_aruba_central_wireless" -d name=e2e_bad_account -d account=missing \
+  -d index=main -d interval=60)
+[ "$code" = 400 ] || { echo "FAIL: unknown account returned $code, expected 400" >&2; exit 1; }
+echo "invalid input fields refused:   yes"
+
 create_input aruba_central_wireless 60
 create_input aruba_central_ap_throughput 300 -d interface_type=WIRELESS
 create_input aruba_central_inventory 300

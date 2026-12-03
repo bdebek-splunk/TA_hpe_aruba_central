@@ -260,6 +260,13 @@
                             "field": "account",
                             "help": "Account to use for this input.",
                             "required": true,
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Select an existing account.",
+                                    "pattern": "^[a-zA-Z]\\w{0,49}$"
+                                }
+                            ],
                             "options": {
                                 "referenceName": "account"
                             }
@@ -321,6 +328,13 @@
                             "field": "account",
                             "help": "Account to use for this input.",
                             "required": true,
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Select an existing account.",
+                                    "pattern": "^[a-zA-Z]\\w{0,49}$"
+                                }
+                            ],
                             "options": {
                                 "referenceName": "account"
                             }
@@ -353,6 +367,13 @@
                             "defaultValue": "WIRELESS",
                             "help": "WIRELESS: aggregated radio throughput. WIRED: wired uplink. LTE: modem.",
                             "required": true,
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Interface type must be WIRELESS, WIRED or LTE.",
+                                    "pattern": "^(WIRELESS|WIRED|LTE)$"
+                                }
+                            ],
                             "options": {
                                 "disableSearch": true,
                                 "autoCompleteFields": [
@@ -405,6 +426,13 @@
                             "field": "account",
                             "help": "Account to use for this input.",
                             "required": true,
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Select an existing account.",
+                                    "pattern": "^[a-zA-Z]\\w{0,49}$"
+                                }
+                            ],
                             "options": {
                                 "referenceName": "account"
                             }
@@ -466,6 +494,13 @@
                             "field": "account",
                             "help": "Account to use for this input.",
                             "required": true,
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Select an existing account.",
+                                    "pattern": "^[a-zA-Z]\\w{0,49}$"
+                                }
+                            ],
                             "options": {
                                 "referenceName": "account"
                             }

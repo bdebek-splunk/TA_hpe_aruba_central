@@ -25,6 +25,11 @@
 - `REQUESTS_CA_BUNDLE` is used when a proxy is configured in the add-on. Before, configuring a
   proxy made the add-on ignore it, so a TLS-inspecting proxy failed with `SSLError` even with the
   corporate CA in the bundle. A missing or empty bundle file is now reported with its path.
+- Inputs are checked on the server: the account must exist and AP Throughput's interface type must
+  be `WIRELESS`, `WIRED` or `LTE`. Before, only the UI's select boxes limited them, so a REST call
+  could save an input that failed on every run or silently collected `WIRELESS`. An existing input
+  with an invalid interface type still collects `WIRELESS` and now logs
+  `action=interface_type_invalid`.
 
 ## 1.3.0
 
