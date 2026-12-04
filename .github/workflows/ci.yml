@@ -14,9 +14,11 @@ concurrency:
 permissions:
   contents: read
 
+# Runners are pinned to ubuntu-24.04: actions/setup-python publishes no Python 3.9 for Ubuntu 26.04
+# (ubuntu-latest since late 2026), and the add-on still supports Splunk's Python 3.9 runtime.
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -41,7 +43,7 @@ jobs:
 
   build:
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -72,7 +74,7 @@ jobs:
   # restmap.conf and credential handling only show their real behaviour inside splunkd.
   e2e:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -90,7 +92,7 @@ jobs:
   ci-ok:
     if: always()
     needs: [test, build, e2e]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: All jobs succeeded
         env:
