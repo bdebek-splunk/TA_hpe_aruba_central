@@ -65,6 +65,10 @@ gateway (**base URL**) of the cluster.
 | Client ID / Client Secret | | The secret is stored encrypted in `storage/passwords`. When you edit the account and change the API Base URL or the Token URL, enter the secret again. |
 | Max requests per second | `2` | Applied per input. See [Sizing](#sizing-and-api-rate-limit). |
 
+Creating, editing or deleting accounts, proxy and logging settings and inputs requires the
+`admin_all_objects` capability (roles `admin` and `sc_admin`). Other users get HTTP 403 from splunkd
+before the add-on's handlers run.
+
 Saving the account requests a token and calls `GET /network-monitoring/v1/aps?limit=1`. Typical messages:
 
 | Message | Meaning |

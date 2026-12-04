@@ -28,6 +28,10 @@
 - Only `admin` and `sc_admin` can read the add-on's `storage/passwords` entries (client secrets,
   proxy password, cached tokens). Before, the generated `default.meta` gave read to everyone, so
   any role with `list_storage_passwords` could read them in clear text through the REST API.
+- Creating, editing or deleting accounts, settings and inputs requires `admin_all_objects`.
+  Before, `restmap.conf` had no capability checks, so any logged-in user reached the handlers.
+  Saving an account sends requests to the entered URLs before the write is refused, so such a
+  user could make Splunk call internal HTTPS hosts and read part of the response in the error.
 
 ## 1.3.0
 
