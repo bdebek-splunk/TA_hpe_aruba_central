@@ -97,6 +97,9 @@ At `DEBUG`, the path in use is logged as `action=ca_bundle path=<path>`.
 
 New inputs are created **disabled**; enable them after review.
 
+The account must exist and `Interface type` must be `WIRELESS`, `WIRED` or `LTE`; the REST handlers refuse
+other values with an error message, also when an input is created through the REST API.
+
 | Input | Default interval (range) | API calls per run | Sourcetypes |
 |---|---|---|---|
 | Wireless (APs and Swarms) | 60 s (60–86400) | `ceil(APs/1000) + ceil(swarms/100)` | `aruba:central:ap`, `aruba:central:swarm` |

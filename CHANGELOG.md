@@ -32,6 +32,11 @@
   Before, `restmap.conf` had no capability checks, so any logged-in user reached the handlers.
   Saving an account sends requests to the entered URLs before the write is refused, so such a
   user could make Splunk call internal HTTPS hosts and read part of the response in the error.
+- Inputs are checked on the server: the account must exist and AP Throughput's interface type must
+  be `WIRELESS`, `WIRED` or `LTE`. Before, only the UI's select boxes limited them, so a REST call
+  could save an input that failed on every run or silently collected `WIRELESS`. An existing input
+  with an invalid interface type still collects `WIRELESS` and now logs
+  `action=interface_type_invalid`.
 
 ## 1.3.0
 

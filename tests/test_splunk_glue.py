@@ -366,3 +366,78 @@ def test_checkpoint_handler_deletes_key(monkeypatch):
     h.getSessionKey = lambda: "sk"
     h.handleRemove(None)
     assert deleted == ["aruba_central_ap_throughput_t1"]
+
+
+class _AccountConf:
+    def __init__(self, names):
+        self.names = names
+
+    def stanza_exist(self, name):
+        return name in self.names
+
+    def get(self, name):
+        # get() decrypts the stanza, which needs the account realm and read access to the secret.
+        raise AssertionError("the account check must not read the stanza")
+
+
+def _input_handler(monkeypatch, payload, accounts=("acc",), handler_cls=None):
+    handler_cls = handler_cls or ckh.ArubaCentralInputHandler
+    calls = []
+
+    class Cfm:
+        def __init__(self, session_key, app):
+            assert (session_key, app) == ("sk", ckh.ADDON_NAME)
+
+        def get_conf(self, name):
+            assert name == ckh.ACCOUNT_CONF
+            return _AccountConf(accounts)
+
+    monkeypatch.setattr(ckh.conf_manager, "ConfManager", Cfm)
+    monkeypatch.setattr(ckh.AdminExternalHandler, "handleCreate", lambda self, conf: calls.append("create"))
+    monkeypatch.setattr(ckh.AdminExternalHandler, "handleEdit", lambda self, conf: calls.append("edit"))
+    h = handler_cls.__new__(handler_cls)
+    h.payload = payload
+    h.getSessionKey = lambda: "sk"
+    return h, calls
+
+
+HANDLER_CLASSES = [ckh.ArubaCentralInputHandler, ckh.ArubaCentralCheckpointInputHandler]
+
+
+@pytest.mark.parametrize("handler_cls", HANDLER_CLASSES)
+@pytest.mark.parametrize("action", ["handleCreate", "handleEdit"])
+def test_input_with_unknown_account_is_refused(monkeypatch, action, handler_cls):
+    h, calls = _input_handler(monkeypatch, {"account": "nope", "interval": "60"}, handler_cls=handler_cls)
+    with pytest.raises(RestError, match="Account 'nope' does not exist"):
+        getattr(h, action)(None)
+    assert calls == []
+
+
+@pytest.mark.parametrize("handler_cls", HANDLER_CLASSES)
+@pytest.mark.parametrize("action,expected", [("handleCreate", "create"), ("handleEdit", "edit")])
+def test_input_with_existing_account_is_saved(monkeypatch, action, expected, handler_cls):
+    h, calls = _input_handler(monkeypatch, {"account": "acc", "interval": "60"}, handler_cls=handler_cls)
+    getattr(h, action)(None)
+    assert calls == [expected]
+
+
+def test_input_toggle_without_account_skips_check(monkeypatch):
+    h, calls = _input_handler(monkeypatch, {"disabled": "1"}, accounts=())
+    h.handleEdit(None)
+    assert calls == ["edit"]
+
+
+def test_input_with_missing_account_conf_is_refused(monkeypatch):
+    h, calls = _input_handler(monkeypatch, {"account": "acc"})
+
+    class NoConf:
+        def __init__(self, *a):
+            pass
+
+        def get_conf(self, name):
+            raise ckh.conf_manager.ConfManagerException("Config file: x does not exist.")
+
+    monkeypatch.setattr(ckh.conf_manager, "ConfManager", NoConf)
+    with pytest.raises(RestError, match="does not exist"):
+        h.handleCreate(None)
+    assert calls == []
