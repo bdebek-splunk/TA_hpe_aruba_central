@@ -64,6 +64,18 @@ if [ "$code" != 200 ]; then
   [ "$code" = 201 ] || { echo "FAIL: account creation ($code)" >&2; exit 1; }
 fi
 
+# A user without admin_all_objects must be stopped by splunkd before the add-on's handlers run
+# (the account handler would otherwise send requests to any URL before the write is refused).
+rest "$MGMT/services/authentication/users" -d name=e2e_user -d password="$SPLUNK_PASSWORD" -d roles=user >/dev/null
+LOWPRIV=(-u "e2e_user:$SPLUNK_PASSWORD")
+code=$(curl -sk "${LOWPRIV[@]}" -o /dev/null -w "%{http_code}" "$B/TA_hpe_aruba_central_account" \
+  -d name=e2e_lowpriv "${ACCOUNT[@]}" -d client_secret=e2e-secret)
+[ "$code" = 403 ] || { echo "FAIL: non-admin account create returned $code, expected 403" >&2; exit 1; }
+code=$(curl -sk "${LOWPRIV[@]}" -o /dev/null -w "%{http_code}" "$B/TA_hpe_aruba_central_aruba_central_wireless" \
+  -d name=e2e_lowpriv -d account=e2e -d index=main -d interval=60)
+[ "$code" = 403 ] || { echo "FAIL: non-admin input create returned $code, expected 403" >&2; exit 1; }
+echo "non-admin writes refused:       yes"
+
 create_input() {  # type interval [extra -d args]
   local type=$1 interval=$2
   shift 2

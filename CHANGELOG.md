@@ -25,6 +25,10 @@
 - `REQUESTS_CA_BUNDLE` is used when a proxy is configured in the add-on. Before, configuring a
   proxy made the add-on ignore it, so a TLS-inspecting proxy failed with `SSLError` even with the
   corporate CA in the bundle. A missing or empty bundle file is now reported with its path.
+- Creating, editing or deleting accounts, settings and inputs requires `admin_all_objects`.
+  Before, `restmap.conf` had no capability checks, so any logged-in user reached the handlers.
+  Saving an account sends requests to the entered URLs before the write is refused, so such a
+  user could make Splunk call internal HTTPS hosts and read part of the response in the error.
 
 ## 1.3.0
 
