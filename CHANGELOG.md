@@ -25,6 +25,13 @@
 - `REQUESTS_CA_BUNDLE` is used when a proxy is configured in the add-on. Before, configuring a
   proxy made the add-on ignore it, so a TLS-inspecting proxy failed with `SSLError` even with the
   corporate CA in the bundle. A missing or empty bundle file is now reported with its path.
+- Only `admin` and `sc_admin` can read the add-on's `storage/passwords` entries (client secrets,
+  proxy password, cached tokens). Before, the generated `default.meta` gave read to everyone, so
+  any role with `list_storage_passwords` could read them in clear text through the REST API.
+- Creating, editing or deleting accounts, settings and inputs requires `admin_all_objects`.
+  Before, `restmap.conf` had no capability checks, so any logged-in user reached the handlers.
+  Saving an account sends requests to the entered URLs before the write is refused, so such a
+  user could make Splunk call internal HTTPS hosts and read part of the response in the error.
 - Inputs are checked on the server: the account must exist and AP Throughput's interface type must
   be `WIRELESS`, `WIRED` or `LTE`. Before, only the UI's select boxes limited them, so a REST call
   could save an input that failed on every run or silently collected `WIRELESS`. An existing input

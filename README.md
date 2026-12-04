@@ -65,6 +65,10 @@ gateway (**base URL**) of the cluster.
 | Client ID / Client Secret | | The secret is stored encrypted in `storage/passwords`. When you edit the account and change the API Base URL or the Token URL, enter the secret again. |
 | Max requests per second | `2` | Applied per input. See [Sizing](#sizing-and-api-rate-limit). |
 
+Creating, editing or deleting accounts, proxy and logging settings and inputs requires the
+`admin_all_objects` capability (roles `admin` and `sc_admin`). Other users get HTTP 403 from splunkd
+before the add-on's handlers run.
+
 Saving the account requests a token and calls `GET /network-monitoring/v1/aps?limit=1`. Typical messages:
 
 | Message | Meaning |
@@ -225,6 +229,10 @@ Errors are logged on one line as `exc_l="<category>" input=... account=... step=
 Until step 2 is done, inputs log `Authentication Error` and collect nothing; they recover automatically
 afterwards (verified in the end-to-end test). Secrets used for testing or shared in tickets/chats must be
 rotated after the test.
+
+Only `admin` and `sc_admin` can read the add-on's entries in `storage/passwords` (client secrets, proxy
+password, cached tokens), set by `[passwords]` in `metadata/default.meta`. Other roles with
+`list_storage_passwords` do not see them. Splunk admins and code running as admin can still read them.
 
 ## Verify against a real tenant
 
