@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end test: Splunk (default 10.6.1) + mock Aruba Central API.
 #   tests/e2e/run_e2e.sh [path/to/TA.tar.gz]      (build first: scripts/build.sh)
-# Leaves the stack running for inspection; stop with: docker compose -f tests/e2e/docker-compose.yml down -v
+# Starts from a fresh stack and leaves it running for inspection; stop with:
+#   SPLUNK_PASSWORD=unused docker compose -f tests/e2e/docker-compose.yml down -v
+# (compose refuses every command, down included, while SPLUNK_PASSWORD is unset)
 set -euo pipefail
 if [ -n "${1:-}" ]; then
   TA_PKG="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
@@ -36,6 +38,9 @@ search() {
     --data-urlencode "search=$1" | tail -n +2
 }
 
+# A stack left from an earlier run keeps Splunk's etc/var volumes, set up with that run's admin
+# password; the new container's provisioning then fails to log in. Always start fresh.
+docker compose down -v --remove-orphans >/dev/null 2>&1 || true
 docker compose up -d
 wait_mgmt
 
