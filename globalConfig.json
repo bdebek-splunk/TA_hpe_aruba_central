@@ -3,6 +3,11 @@
         "configuration": {
             "title": "Configuration",
             "description": "Configure HPE Aruba New Central API clients, proxy and logging.",
+            "capabilities": {
+                "post": "admin_all_objects",
+                "put": "admin_all_objects",
+                "delete": "admin_all_objects"
+            },
             "tabs": [
                 {
                     "name": "account",
@@ -168,6 +173,11 @@
         "inputs": {
             "title": "Inputs",
             "description": "Manage HPE Aruba New Central data inputs.",
+            "capabilities": {
+                "post": "admin_all_objects",
+                "put": "admin_all_objects",
+                "delete": "admin_all_objects"
+            },
             "table": {
                 "actions": [
                     "edit",
