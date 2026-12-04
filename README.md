@@ -271,4 +271,7 @@ tests/e2e/run_e2e.sh dist/TA_hpe_aruba_central-1.3.0.tar.gz # Docker: Splunk 10.
 - The end-to-end test runs a TLS mock of the documented API (`tests/e2e/mock_aruba_api.py`, synthetic
   values) and checks all sourcetypes, throughput de-duplication and the absence of errors. It leaves the
   stack running: `docker compose -f tests/e2e/docker-compose.yml down -v`.
-- CI: `.github/workflows/ci.yml` (lint, tests on 3.9 and 3.13, build, AppInspect; E2E on manual dispatch).
+- CI: `.github/workflows/ci.yml` runs lint, tests on 3.9 and 3.13, build, AppInspect and the Docker E2E test on
+  every pull request and every push to `main`. The `ci-ok` job fails unless all of them succeeded; make it the
+  required status check of `main` (Settings > Rules > Rulesets: require a pull request, require status check
+  `ci-ok`, block force pushes) so a failing change cannot be merged.

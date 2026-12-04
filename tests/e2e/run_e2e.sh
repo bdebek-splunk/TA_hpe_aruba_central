@@ -64,14 +64,17 @@ if [ "$code" != 200 ]; then
   [ "$code" = 201 ] || { echo "FAIL: account creation ($code)" >&2; exit 1; }
 fi
 
-create_input() {  # type interval [extra -d args]
-  local type=$1 interval=$2
+create_input() {  # type interval [extra -d args]; fails the test on any unexpected status
+  local type=$1 interval=$2 url code
   shift 2
-  if [ "$(rest "$B/TA_hpe_aruba_central_$type/e2e_${type#aruba_central_}")" != 200 ]; then
-    rest "$B/TA_hpe_aruba_central_$type" -d name="e2e_${type#aruba_central_}" -d account=e2e -d index=main \
-      -d interval="$interval" "$@" >/dev/null
+  url="$B/TA_hpe_aruba_central_$type"
+  if [ "$(rest "$url/e2e_${type#aruba_central_}")" != 200 ]; then
+    code=$(curl -sk "${AUTH[@]}" -o /tmp/e2e_body -w "%{http_code}" "$url" -d name="e2e_${type#aruba_central_}" \
+      -d account=e2e -d index=main -d interval="$interval" "$@")
+    [ "$code" = 201 ] || { echo "FAIL: creating $type input returned $code: $(head -c 500 /tmp/e2e_body)" >&2; exit 1; }
   fi
-  rest "$B/TA_hpe_aruba_central_$type/e2e_${type#aruba_central_}" -d disabled=0 >/dev/null
+  code=$(curl -sk "${AUTH[@]}" -o /tmp/e2e_body -w "%{http_code}" "$url/e2e_${type#aruba_central_}" -d disabled=0)
+  [ "$code" = 200 ] || { echo "FAIL: enabling $type input returned $code: $(head -c 500 /tmp/e2e_body)" >&2; exit 1; }
 }
 create_input aruba_central_wireless 60
 create_input aruba_central_ap_throughput 300 -d interface_type=WIRELESS
