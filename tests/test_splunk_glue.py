@@ -372,13 +372,16 @@ class _AccountConf:
     def __init__(self, names):
         self.names = names
 
+    def stanza_exist(self, name):
+        return name in self.names
+
     def get(self, name):
-        if name not in self.names:
-            raise ckh.conf_manager.ConfStanzaNotExistException(name)
-        return {}
+        # get() decrypts the stanza, which needs the account realm and read access to the secret.
+        raise AssertionError("the account check must not read the stanza")
 
 
-def _input_handler(monkeypatch, payload, accounts=("acc",)):
+def _input_handler(monkeypatch, payload, accounts=("acc",), handler_cls=None):
+    handler_cls = handler_cls or ckh.ArubaCentralInputHandler
     calls = []
 
     class Cfm:
@@ -392,23 +395,28 @@ def _input_handler(monkeypatch, payload, accounts=("acc",)):
     monkeypatch.setattr(ckh.conf_manager, "ConfManager", Cfm)
     monkeypatch.setattr(ckh.AdminExternalHandler, "handleCreate", lambda self, conf: calls.append("create"))
     monkeypatch.setattr(ckh.AdminExternalHandler, "handleEdit", lambda self, conf: calls.append("edit"))
-    h = ckh.ArubaCentralCheckpointInputHandler.__new__(ckh.ArubaCentralCheckpointInputHandler)
+    h = handler_cls.__new__(handler_cls)
     h.payload = payload
     h.getSessionKey = lambda: "sk"
     return h, calls
 
 
+HANDLER_CLASSES = [ckh.ArubaCentralInputHandler, ckh.ArubaCentralCheckpointInputHandler]
+
+
+@pytest.mark.parametrize("handler_cls", HANDLER_CLASSES)
 @pytest.mark.parametrize("action", ["handleCreate", "handleEdit"])
-def test_input_with_unknown_account_is_refused(monkeypatch, action):
-    h, calls = _input_handler(monkeypatch, {"account": "nope", "interval": "60"})
+def test_input_with_unknown_account_is_refused(monkeypatch, action, handler_cls):
+    h, calls = _input_handler(monkeypatch, {"account": "nope", "interval": "60"}, handler_cls=handler_cls)
     with pytest.raises(RestError, match="Account 'nope' does not exist"):
         getattr(h, action)(None)
     assert calls == []
 
 
+@pytest.mark.parametrize("handler_cls", HANDLER_CLASSES)
 @pytest.mark.parametrize("action,expected", [("handleCreate", "create"), ("handleEdit", "edit")])
-def test_input_with_existing_account_is_saved(monkeypatch, action, expected):
-    h, calls = _input_handler(monkeypatch, {"account": "acc", "interval": "60"})
+def test_input_with_existing_account_is_saved(monkeypatch, action, expected, handler_cls):
+    h, calls = _input_handler(monkeypatch, {"account": "acc", "interval": "60"}, handler_cls=handler_cls)
     getattr(h, action)(None)
     assert calls == [expected]
 

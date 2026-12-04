@@ -232,6 +232,8 @@
                     "name": "aruba_central_wireless",
                     "title": "Wireless (APs and Swarms)",
                     "inputHelperModule": "aruba_central_wireless_helper",
+                    "restHandlerModule": "aruba_central_checkpoint_handler",
+                    "restHandlerClass": "ArubaCentralInputHandler",
                     "disableNewInput": true,
                     "entity": [
                         {
@@ -398,6 +400,8 @@
                     "name": "aruba_central_inventory",
                     "title": "Inventory (Devices)",
                     "inputHelperModule": "aruba_central_inventory_helper",
+                    "restHandlerModule": "aruba_central_checkpoint_handler",
+                    "restHandlerClass": "ArubaCentralInputHandler",
                     "disableNewInput": true,
                     "entity": [
                         {

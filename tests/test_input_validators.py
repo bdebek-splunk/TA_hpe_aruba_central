@@ -43,3 +43,33 @@ def test_interface_type_validator(value, ok):
     # splunktaucclib's Pattern validator uses re.match, as here.
     [pattern] = _patterns("aruba_central_ap_throughput", "interface_type")
     assert bool(re.match(pattern, value)) is ok
+
+
+# ---------------------------------------------------------------- REST handler bindings
+# UCC only runs a custom handler for an input whose service names it in globalConfig.json.
+# An input without one silently skips every check the handler does.
+import importlib  # noqa: E402
+
+import aruba_central_checkpoint_handler as ckh  # noqa: E402
+
+
+def _handler_class(service):
+    module = importlib.import_module(service["restHandlerModule"])
+    return getattr(module, service["restHandlerClass"])
+
+
+@pytest.mark.parametrize("name", sorted(SERVICES))
+def test_every_input_uses_the_account_checking_handler(name):
+    service = SERVICES[name]
+    assert "restHandlerModule" in service and "restHandlerClass" in service, (
+        "%s has no restHandlerModule/restHandlerClass, so its account is never checked" % name)
+    assert issubclass(_handler_class(service), ckh.ArubaCentralInputHandler)
+
+
+@pytest.mark.parametrize("name", sorted(SERVICES))
+def test_inputs_with_a_checkpoint_delete_it_on_removal(name):
+    service = SERVICES[name]
+    helper = importlib.import_module(service["inputHelperModule"])
+    keeps_checkpoint = hasattr(helper, "get_checkpointer")
+    is_checkpoint_handler = issubclass(_handler_class(service), ckh.ArubaCentralCheckpointInputHandler)
+    assert is_checkpoint_handler is keeps_checkpoint
