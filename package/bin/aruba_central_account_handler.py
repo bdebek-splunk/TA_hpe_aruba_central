@@ -6,6 +6,7 @@ import urllib.parse
 from solnlib import conf_manager, log
 from solnlib.credentials import CredentialManager
 from splunktaucclib.rest_handler.admin_external import AdminExternalHandler
+from splunktaucclib.rest_handler.credentials import RestCredentials
 from splunktaucclib.rest_handler.error import RestError
 
 from aruba_central_client import (
@@ -13,6 +14,8 @@ from aruba_central_client import (
     ArubaCentralAuthError,
     ArubaCentralClient,
     ArubaCentralConnectionError,
+    ArubaCentralEndpointError,
+    parse_https_endpoint,
 )
 from aruba_central_common import (
     ACCOUNT_CONF,
@@ -23,7 +26,6 @@ from aruba_central_common import (
 )
 
 VALIDATION_PATH = "/network-monitoring/v1/aps"
-PLACEHOLDER = "******"
 FIELDS = ("base_url", "token_url", "client_id", "client_secret")
 # The stored secret is sent to the token URL and the token to the API base URL.
 # Changing either one requires the secret to be entered again.
@@ -32,7 +34,7 @@ LABELS = {"base_url": "the API Base URL", "token_url": "the Token URL"}
 
 
 def _is_kept(value):
-    return not value or value == PLACEHOLDER
+    return not value or RestCredentials.is_placeholder(value)
 
 
 def _host(url):
@@ -42,8 +44,18 @@ def _host(url):
         return "-"
 
 
-def _same_url(a, b):
-    return (a or "").strip().rstrip("/").lower() == (b or "").strip().rstrip("/").lower()
+def _same_url(a, b, *, token):
+    if a == b:
+        return True
+    try:
+        left = parse_https_endpoint(a, token=token)
+        right = parse_https_endpoint(b, token=token)
+    except ArubaCentralEndpointError:
+        return False
+    # The API client discards the Base URL's trailing slash. The Token URL's
+    # path is used as entered, so case and trailing slashes are significant.
+    return (left.hostname, left.port) == (right.hostname, right.port) and (
+        not token or (left.path or "/") == (right.path or "/"))
 
 
 def merge_stored_account(submitted, stored):
@@ -56,10 +68,11 @@ def merge_stored_account(submitted, stored):
     account = dict(submitted)
     secret_kept = _is_kept(account.get("client_secret"))
     for k, v in account.items():
-        if _is_kept(v):
+        if not v or (k == "client_secret" and secret_kept):
             account[k] = stored.get(k) or ""
     if secret_kept:
-        changed = [k for k in SECRET_BOUND_FIELDS if not _same_url(account.get(k), stored.get(k))]
+        changed = [k for k in SECRET_BOUND_FIELDS
+                   if not _same_url(account.get(k), stored.get(k), token=(k == "token_url"))]
         if changed:
             raise RestError(400, "Enter the client secret again when you change %s."
                             % " or ".join(LABELS[k] for k in changed))
@@ -86,6 +99,8 @@ def validate_account(account, proxies=None, logger=None, session=None):
             max_retries=1,
             sleep=lambda _s: None,
         )
+    except ArubaCentralEndpointError as exc:
+        raise RestError(400, str(exc)) from None
     except ArubaCentralConnectionError as exc:  # unusable CA bundle
         raise RestError(400, "%s. Check $SPLUNK_HOME/etc/splunk-launch.conf." % exc) from None
     try:
@@ -138,16 +153,16 @@ class ArubaCentralAccountHandler(AdminExternalHandler):
     def _validate(self, editing):
         logger = _logger()
         apply_log_level(logger, self.getSessionKey())
-        account = {k: (self.payload.get(k) or "").strip() for k in FIELDS}
+        account = {k: self.payload.get(k) or "" for k in FIELDS}
         secret_entered = not _is_kept(account["client_secret"])
-        if editing and any(_is_kept(v) for v in account.values()):
+        if editing and (not secret_entered or not all(account.values())):
             try:
                 account = merge_stored_account(account, self._stored_account())
             except RestError:
                 logger.warning("action=account_change_rejected reason=secret_required %s",
                                self._audit(account, secret_entered))
                 raise
-        missing = [k for k, v in account.items() if not v]
+        missing = [k for k, v in account.items() if not v or (k == "client_secret" and _is_kept(v))]
         if missing:
             raise RestError(400, "Missing required field(s): %s" % ", ".join(missing))
         # Logged before validation, so a save that sends the secret somewhere and then
@@ -177,6 +192,9 @@ class ArubaCentralAccountHandler(AdminExternalHandler):
         if self.payload.get("disabled") is None or any(self.payload.get(k) for k in FIELDS):
             self._validate(editing=True)
             self._drop_cached_token()
+        # UCC retains an omitted secret, but treats an explicitly empty one as a deletion.
+        if self.payload.get("client_secret") == "":
+            self.payload.pop("client_secret")
         AdminExternalHandler.handleEdit(self, confInfo)
 
     def handleRemove(self, confInfo):

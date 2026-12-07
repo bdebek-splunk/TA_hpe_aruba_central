@@ -20,6 +20,25 @@ def test_valid_account_passes():
     assert session.gets[0]["params"] == {"limit": 1}
 
 
+@pytest.mark.parametrize("field,label,value", [
+    ("base_url", "API Base URL", "https://api.example.com/private-path"),
+    ("token_url", "Token URL", "http://sso.example.com/private-path"),
+])
+def test_invalid_endpoint_is_rejected_without_sending_credentials(field, label, value):
+    session = FakeSession()
+    with pytest.raises(RestError, match=label) as err:
+        handler.validate_account(dict(ACCOUNT, **{field: value}), session=session)
+    assert not session.posts and not session.gets
+    assert "private-path" not in str(err.value)
+
+
+def test_validation_never_returns_upstream_error_content():
+    session = FakeSession([token_ok()], [FakeResponse(400, {"message": "private-response-content"})])
+    with pytest.raises(RestError, match="HTTP 400") as err:
+        handler.validate_account(ACCOUNT, session=session)
+    assert "private-response-content" not in str(err.value)
+
+
 @pytest.mark.parametrize("token_resp,get_resp,needle", [
     (FakeResponse(401, {"error_description": "invalid client"}), None, "client ID, client secret"),
     (requests.exceptions.ConnectionError("dns"), None, "Cannot reach the token URL"),

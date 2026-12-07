@@ -5,8 +5,10 @@ No Splunk imports here so that the module can be unit tested standalone.
 
 import email.utils
 import logging
+import math
 import os
 import random
+import re
 import threading
 import time
 import urllib.parse
@@ -22,6 +24,11 @@ PAGING_CURSOR = "cursor"
 PAGING_OFFSET = "offset"
 # Same variables and order as requests uses when trust_env is True.
 CA_BUNDLE_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+_HOST_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_HTTPS_ORIGIN = rf"https://{_HOST_LABEL}(?:\.{_HOST_LABEL})*\.?(?::[0-9]{{1,5}})?"
+_API_URL = re.compile(_HTTPS_ORIGIN + "/?")
+_TOKEN_URL = re.compile(_HTTPS_ORIGIN + r"(?:/[A-Za-z0-9._~/-]*)?")
+_BEARER_VALUE = re.compile(r"[!-~]+")
 
 
 class ArubaCentralError(Exception):
@@ -34,6 +41,10 @@ class ArubaCentralAuthError(ArubaCentralError):
 
 class ArubaCentralConnectionError(ArubaCentralError):
     """DNS, TCP, TLS, proxy or timeout problem."""
+
+
+class ArubaCentralEndpointError(ArubaCentralConnectionError):
+    """Invalid configured API or token URL."""
 
 
 class ArubaCentralApiError(ArubaCentralError):
@@ -122,16 +133,24 @@ def _as_int(value: Any) -> Optional[int]:
         return None
 
 
-def _error_detail(response: requests.Response) -> str:
-    try:
-        body = response.json()
-    except ValueError:
-        return (response.text or "")[:300]
-    if isinstance(body, dict):
-        for key in ("error_description", "message", "detail", "error", "errorCode"):
-            if body.get(key):
-                return str(body[key])[:300]
-    return str(body)[:300]
+def parse_https_endpoint(url: str, *, token: bool) -> urllib.parse.SplitResult:
+    """Validate the URL before any request sends a client secret or bearer token."""
+    pattern = _TOKEN_URL if token else _API_URL
+    if isinstance(url, str) and pattern.fullmatch(url):
+        try:
+            parsed = urllib.parse.urlsplit(url)
+            if parsed.port != 0 and parsed.hostname and len(parsed.hostname.rstrip(".")) <= 253:
+                return parsed
+        except ValueError:
+            pass
+    if token:
+        raise ArubaCentralEndpointError("Token URL must be an HTTPS host with an optional port and path.")
+    raise ArubaCentralEndpointError("API Base URL must be an HTTPS host with an optional port.")
+
+
+def _usable_bearer(value: Any) -> bool:
+    """Check that the opaque token can be sent in an HTTP header."""
+    return isinstance(value, str) and _BEARER_VALUE.fullmatch(value) is not None
 
 
 class ArubaCentralClient:
@@ -151,11 +170,12 @@ class ArubaCentralClient:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.time,
     ):
+        api_endpoint = parse_https_endpoint(base_url, token=False)
+        token_endpoint = parse_https_endpoint(token_url, token=True)
         self.base_url = base_url.rstrip("/")
         self.token_url = token_url
-        # Hostnames only: netloc could carry user:password@.
-        self._api_host = urllib.parse.urlparse(self.base_url).hostname or ""
-        self._token_host = urllib.parse.urlparse(token_url).hostname or ""
+        self._api_host = api_endpoint.hostname
+        self._token_host = token_endpoint.hostname
         self._client_id = client_id
         self._client_secret = client_secret
         self._timeout = timeout
@@ -182,11 +202,13 @@ class ArubaCentralClient:
 
     # ------------------------------------------------------------------ token
     def _token_valid(self, token: Optional[Dict[str, Any]]) -> bool:
-        return bool(
-            token
-            and token.get("access_token")
-            and float(token.get("expires_at", 0)) - self._clock() > TOKEN_REFRESH_MARGIN_S
-        )
+        if not isinstance(token, dict) or not _usable_bearer(token.get("access_token")):
+            return False
+        try:
+            expires_at = float(token.get("expires_at", 0))
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return math.isfinite(expires_at) and expires_at - self._clock() > TOKEN_REFRESH_MARGIN_S
 
     def _fetch_token(self) -> Dict[str, Any]:
         data = {
@@ -195,36 +217,40 @@ class ArubaCentralClient:
             "client_secret": self._client_secret,
         }
         started = self._clock()
-        token_path = urllib.parse.urlparse(self.token_url).path or "/"
         try:
             response = self._session.post(
                 self.token_url,
                 data=data,
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
                 timeout=self._timeout,
+                allow_redirects=False,
             )
         except requests.exceptions.RequestException as exc:
-            self._log_request("POST", self._token_host, token_path, type(exc).__name__, started, 0)
+            self._log_request("POST", self._token_host, "-", type(exc).__name__, started, 0)
             raise ArubaCentralConnectionError(
-                "Token request to %s failed: %s" % (self.token_url, type(exc).__name__)
-            ) from exc
-        self._log_request("POST", self._token_host, token_path, response.status_code, started, 0)
+                "Token request failed: %s" % type(exc).__name__
+            ) from None
+        self._log_request("POST", self._token_host, "-", response.status_code, started, 0)
         if response.status_code in (400, 401, 403):
-            raise ArubaCentralAuthError(
-                "Token request rejected (HTTP %s): %s" % (response.status_code, _error_detail(response))
-            )
+            raise ArubaCentralAuthError("Token request rejected (HTTP %s)" % response.status_code)
         if response.status_code != 200:
             raise ArubaCentralApiError(
-                "Token request failed (HTTP %s): %s" % (response.status_code, _error_detail(response)),
+                "Token request failed (HTTP %s)" % response.status_code,
                 status=response.status_code,
-                path=self.token_url,
             )
         try:
             payload = response.json()
             access_token = payload["access_token"]
-        except (ValueError, KeyError, TypeError) as exc:
-            raise ArubaCentralAuthError("Token response did not contain an access_token") from exc
-        expires_in = float(payload.get("expires_in") or 7200)
+        except (ValueError, KeyError, TypeError):
+            raise ArubaCentralAuthError("Token response did not contain an access_token") from None
+        if not _usable_bearer(access_token):
+            raise ArubaCentralAuthError("Token response did not contain a usable access_token")
+        try:
+            expires_in = float(payload.get("expires_in", 7200))
+        except (TypeError, ValueError, OverflowError):
+            raise ArubaCentralAuthError("Token response contained an invalid expiry") from None
+        if not math.isfinite(expires_in) or expires_in <= 0:
+            raise ArubaCentralAuthError("Token response contained an invalid expiry")
         self._logger.info("action=token_refreshed expires_in=%d", int(expires_in))
         return {"access_token": access_token, "expires_at": self._clock() + expires_in}
 
@@ -260,6 +286,8 @@ class ArubaCentralClient:
         )
 
     def get_json(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+        if not path.startswith("/"):
+            raise ArubaCentralEndpointError("The API request path must start with a slash.")
         url = self.base_url + path
         refreshed = False
         attempt = 0
@@ -274,13 +302,14 @@ class ArubaCentralClient:
                     params=params,
                     headers={"Authorization": "Bearer %s" % token},
                     timeout=self._timeout,
+                    allow_redirects=False,
                 )
             except requests.exceptions.RequestException as exc:
                 self._log_request("GET", self._api_host, path, type(exc).__name__, started, attempt)
                 if attempt >= self._max_retries:
                     raise ArubaCentralConnectionError(
                         "GET %s failed after %d attempts: %s" % (path, attempt + 1, type(exc).__name__)
-                    ) from exc
+                    ) from None
                 wait = self._backoff(attempt)
                 self._logger.warning("action=retry reason=%s path=%s wait_s=%.1f",
                                      type(exc).__name__, path, wait)
@@ -293,8 +322,8 @@ class ArubaCentralClient:
             if status == 200:
                 try:
                     return response.json()
-                except ValueError as exc:
-                    raise ArubaCentralApiError("Invalid JSON from %s" % path, status, path) from exc
+                except ValueError:
+                    raise ArubaCentralApiError("Invalid JSON from %s" % path, status, path) from None
 
             if status == 401 and not refreshed:
                 self._logger.info("action=token_rejected path=%s", path)
@@ -302,8 +331,7 @@ class ArubaCentralClient:
                 refreshed = True
                 continue
             if status == 401:
-                raise ArubaCentralAuthError("HTTP 401 from %s after token refresh: %s"
-                                            % (path, _error_detail(response)))
+                raise ArubaCentralAuthError("HTTP 401 from %s after token refresh" % path)
 
             if (status == 429 or status >= 500) and attempt < self._max_retries:
                 wait = _retry_after_seconds(response.headers.get("Retry-After"), self._clock())
@@ -313,9 +341,7 @@ class ArubaCentralClient:
                 attempt += 1
                 continue
 
-            raise ArubaCentralApiError(
-                "HTTP %d from %s: %s" % (status, path, _error_detail(response)), status, path
-            )
+            raise ArubaCentralApiError("HTTP %d from %s" % (status, path), status, path)
 
     def paginate(self, path: str, params: Optional[Dict[str, Any]] = None,
                  limit: int = 100, paging: str = PAGING_CURSOR) -> Iterator[Dict[str, Any]]:
