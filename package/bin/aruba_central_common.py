@@ -105,8 +105,13 @@ def get_account(session_key: str, account_name: str) -> Dict[str, Any]:
 
 def build_proxies(proxy: Optional[Dict[str, Any]]) -> Optional[Dict[str, str]]:
     """Convert the UCC proxy stanza into a requests `proxies` dict (HTTP proxy only)."""
-    if not proxy or not is_true(proxy.get("proxy_enabled")):
+    if not proxy:
         return None
+    enabled = str(proxy.get("proxy_enabled") or "").strip().lower()
+    if enabled in ("", "0", "false", "f", "no", "n", "off"):
+        return None
+    if not is_true(enabled):
+        raise ConfigurationError("Invalid proxy enabled setting. Check Configuration > Proxy.")
     host = (proxy.get("proxy_url") or "").strip()
     port = (proxy.get("proxy_port") or "").strip()
     if not host or not port:
@@ -122,10 +127,14 @@ def build_proxies(proxy: Optional[Dict[str, Any]]) -> Optional[Dict[str, str]]:
 
 
 def get_proxies(logger: logging.Logger, session_key: str) -> Optional[Dict[str, str]]:
+    """Read the shipped proxy stanza or stop before making any Aruba request."""
     try:
         proxy = conf_manager.get_proxy_dict(logger, session_key, ADDON_NAME, SETTINGS_CONF)
-    except Exception:
-        return None
+    except Exception as exc:
+        # solnlib uses the same exceptions for missing stanzas, permission failures,
+        # and failed decryption. A fresh package already has a disabled proxy stanza.
+        logger.warning("action=proxy_settings_read_failed error=%s", type(exc).__name__)
+        raise ConfigurationError("Cannot read proxy settings. Check Configuration > Proxy.") from None
     return build_proxies(proxy)
 
 

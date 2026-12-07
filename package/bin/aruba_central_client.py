@@ -187,12 +187,11 @@ class ArubaCentralClient:
         self._logger = logger or logging.getLogger(__name__)
         self._session = session if session is not None else create_session()
         self._session.headers.update({"User-Agent": USER_AGENT, "Accept": "application/json"})
+        # Account validation and collection both use the add-on's proxy settings.
+        # Apply the supported CA bundle variables separately from Requests' environment.
+        self._session.trust_env = False
         if proxies:
             self._session.proxies.update(proxies)
-            # Keeps HTTP(S)_PROXY and NO_PROXY from overriding the configured proxy. It also
-            # stops requests from reading the CA bundle variables, so they are applied below.
-            self._session.trust_env = False
-        # Applied with and without a proxy, so a bad path gives the same clear error in both cases.
         ca_bundle = _ca_bundle_from_env()
         if ca_bundle:
             self._session.verify = ca_bundle
