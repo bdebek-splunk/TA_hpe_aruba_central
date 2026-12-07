@@ -14,6 +14,8 @@ from typing import Any, Callable, Dict, Iterator, Optional
 
 import requests
 
+from aruba_central_transport import create_session
+
 USER_AGENT = "TA_hpe_aruba_central/1.0"
 TOKEN_REFRESH_MARGIN_S = 300
 MAX_RETRY_AFTER_S = 120
@@ -161,7 +163,7 @@ class ArubaCentralClient:
         self._timeout = timeout
         self._token_store = token_store or TokenStore()
         self._logger = logger or logging.getLogger(__name__)
-        self._session = session or requests.Session()
+        self._session = session if session is not None else create_session()
         self._session.headers.update({"User-Agent": USER_AGENT, "Accept": "application/json"})
         if proxies:
             self._session.proxies.update(proxies)
