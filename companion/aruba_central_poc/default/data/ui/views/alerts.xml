@@ -4,7 +4,7 @@
     <definition><![CDATA[
 {
   "title": "Alerts",
-  "description": "Alerts ingested from New Central. A row opens the site.",
+  "description": "Alerts ingested from New Central. A row opens site health for the alert's site, if known.",
   "inputs": {
     "input_time": {
       "type": "input.timerange",
@@ -16,7 +16,7 @@
     },
     "input_site": {
       "type": "input.text",
-      "title": "Site (wildcard)",
+      "title": "Site name or ID (wildcard)",
       "options": {
         "token": "site",
         "defaultValue": "*"
@@ -62,14 +62,14 @@
       "type": "ds.search",
       "name": "By severity",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:alert\" siteName=\"$site$\"\n| stats count by severity"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:alert\" (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| stats count by severity"
       }
     },
     "ds_alerts": {
       "type": "ds.search",
       "name": "Alerts",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:alert\" siteName=\"$site$\"\n| where \"$severity$\"=\"*\" OR severity=\"$severity$\"\n| table _time severity status category name summary siteName\n| sort - _time"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:alert\" (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| where $severity|s$=\"*\" OR severity=$severity|s$\n| eval site=coalesce(siteName,siteId,\"Unassigned\"), _site_filter=coalesce(siteId,siteName,\"*\")\n| table _time severity status category name summary site _site_filter\n| sort - _time"
       }
     }
   },
@@ -93,13 +93,29 @@
         "primary": "ds_alerts"
       },
       "options": {
-        "count": 20
+        "count": 20,
+        "showInternalFields": false
       },
       "eventHandlers": [
         {
-          "type": "drilldown.customUrl",
+          "type": "drilldown.linkToDashboard",
           "options": {
-            "url": "/app/aruba_central_poc/sites?form.site=$row.siteName.value$",
+            "app": "aruba_central_poc",
+            "dashboard": "sites",
+            "tokens": [
+              {
+                "token": "site",
+                "value": "row._site_filter.value"
+              },
+              {
+                "token": "tr.earliest",
+                "value": "$tr.earliest$"
+              },
+              {
+                "token": "tr.latest",
+                "value": "$tr.latest$"
+              }
+            ],
             "newTab": false
           }
         }

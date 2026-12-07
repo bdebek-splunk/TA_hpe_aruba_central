@@ -16,7 +16,7 @@
     },
     "input_site": {
       "type": "input.text",
-      "title": "Site (wildcard)",
+      "title": "Site name or ID (wildcard)",
       "options": {
         "token": "site",
         "defaultValue": "*"
@@ -36,28 +36,28 @@
       "type": "ds.search",
       "name": "Monitored types",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:device\" siteName=\"$site$\"\n| stats dc(serialNumber) as devices by deviceType"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:device\" (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| stats dc(serialNumber) as devices by deviceType"
       }
     },
     "ds_inv_types": {
       "type": "ds.search",
       "name": "Inventory types",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:device_inventory\" siteName=\"$site$\"\n| stats dc(serialNumber) as devices by deviceType"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:device_inventory\" (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| stats dc(serialNumber) as devices by deviceType"
       }
     },
     "ds_devices": {
       "type": "ds.search",
       "name": "Monitored devices",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:device\" siteName=\"$site$\"\n| where \"$dtype$\"=\"*\" OR deviceType=\"$dtype$\"\n| stats latest(deviceName) as name latest(status) as status latest(model) as model latest(siteName) as site latest(firmwareVersion) as firmware by serialNumber deviceType\n| table deviceType serialNumber name status model site firmware\n| sort deviceType name"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:device\" deviceType=$dtype|s$ (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| eval site=coalesce(siteName,siteId,\"Unassigned\"), firmware=coalesce(firmwareVersion,softwareVersion)\n| stats latest(deviceName) as name latest(status) as status latest(model) as model latest(site) as site latest(firmware) as firmware by serialNumber deviceType\n| table deviceType serialNumber name status model site firmware\n| sort deviceType name"
       }
     },
     "ds_inventory": {
       "type": "ds.search",
       "name": "Inventory",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:device_inventory\" siteName=\"$site$\"\n| where \"$dtype$\"=\"*\" OR deviceType=\"$dtype$\"\n| stats latest(deviceName) as name latest(status) as status latest(model) as model latest(siteName) as site latest(isProvisioned) as provisioned by serialNumber deviceType\n| table deviceType serialNumber name status model site provisioned\n| sort deviceType name"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:device_inventory\" deviceType=$dtype|s$ (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| eval site=coalesce(siteName,siteId,\"Unassigned\"), firmware=coalesce(firmwareVersion,softwareVersion)\n| stats latest(deviceName) as name latest(status) as status latest(model) as model latest(site) as site latest(isProvisioned) as provisioned latest(firmware) as firmware by serialNumber deviceType\n| table deviceType serialNumber name status model site provisioned firmware\n| sort deviceType name"
       }
     }
   },
@@ -80,7 +80,7 @@
             "tokens": [
               {
                 "token": "dtype",
-                "value": "$click.name$"
+                "key": "row.deviceType.value"
               }
             ]
           }
@@ -105,7 +105,7 @@
             "tokens": [
               {
                 "token": "dtype",
-                "value": "$click.name$"
+                "key": "row.deviceType.value"
               }
             ]
           }

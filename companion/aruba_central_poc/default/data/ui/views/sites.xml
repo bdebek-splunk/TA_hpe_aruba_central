@@ -16,7 +16,7 @@
     },
     "input_site": {
       "type": "input.text",
-      "title": "Site (wildcard)",
+      "title": "Site name or ID (wildcard)",
       "options": {
         "token": "site",
         "defaultValue": "*"
@@ -28,7 +28,7 @@
       "type": "ds.search",
       "name": "Sites",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:site_health\" siteName=\"$site$\"\n| stats latest('clients.count') as clients latest('devices.count') as devices latest('alerts.totalCount') as alerts latest(_time) as last_poll by id siteName\n| eval last_poll=strftime(last_poll, \"%Y-%m-%d %H:%M:%S\")\n| table siteName id clients devices alerts last_poll\n| sort - clients"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:site_health\" (siteName=$site|s$ OR siteId=$site|s$ OR id=$site|s$ OR (NOT siteName=* AND NOT siteId=* AND NOT id=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId) OR isnotnull(id)\n| eval siteId=coalesce(siteId,id)\n| eval site_key=coalesce(siteId,siteName,\"Unassigned\")\n| stats latest(siteName) as siteName latest(siteId) as siteId latest('clients.count') as clients latest('devices.count') as devices latest('alerts.totalCount') as alerts latest(_time) as last_poll by site_key\n| eval site=coalesce(siteName,siteId,\"Unassigned\"), _site_filter=coalesce(siteId,siteName,\"*\"), last_poll=strftime(last_poll, \"%Y-%m-%d %H:%M:%S\")\n| table site siteId clients devices alerts last_poll _site_filter\n| sort - clients"
       }
     }
   },
@@ -40,13 +40,33 @@
         "primary": "ds_sites"
       },
       "options": {
-        "count": 20
+        "count": 20,
+        "showInternalFields": false
       },
       "eventHandlers": [
         {
-          "type": "drilldown.customUrl",
+          "type": "drilldown.linkToDashboard",
           "options": {
-            "url": "/app/aruba_central_poc/alerts?form.site=$row.siteName.value$&form.severity=*",
+            "app": "aruba_central_poc",
+            "dashboard": "alerts",
+            "tokens": [
+              {
+                "token": "site",
+                "value": "row._site_filter.value"
+              },
+              {
+                "token": "severity",
+                "value": "*"
+              },
+              {
+                "token": "tr.earliest",
+                "value": "$tr.earliest$"
+              },
+              {
+                "token": "tr.latest",
+                "value": "$tr.latest$"
+              }
+            ],
             "newTab": false
           }
         }

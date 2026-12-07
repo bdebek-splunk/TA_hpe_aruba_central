@@ -16,7 +16,7 @@
     },
     "input_site": {
       "type": "input.text",
-      "title": "Site (wildcard)",
+      "title": "Site name or ID (wildcard)",
       "options": {
         "token": "site",
         "defaultValue": "*"
@@ -54,34 +54,34 @@
       "type": "ds.search",
       "name": "Trend",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap_throughput\" siteName=\"$site$\"\n| where \"$iface$\"=\"*\" OR interfaceType=\"$iface$\"\n| bin _time span=5m\n| stats avg(tx) as tx avg(rx) as rx by _time serialNumber\n| timechart span=5m sum(tx) as tx_bps sum(rx) as rx_bps"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap_throughput\" (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| where $iface|s$=\"*\" OR interfaceType=$iface|s$\n| bin _time span=5m\n| stats avg(tx) as tx avg(rx) as rx by _time serialNumber interfaceType\n| timechart limit=0 span=5m sum(tx) as TX sum(rx) as RX by interfaceType useother=false usenull=false"
       }
     },
     "ds_top": {
       "type": "ds.search",
       "name": "Top APs",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap_throughput\" siteName=\"$site$\"\n| where \"$iface$\"=\"*\" OR interfaceType=\"$iface$\"\n| stats avg(tx) as avg_tx_bps avg(rx) as avg_rx_bps max(tx) as max_tx_bps max(rx) as max_rx_bps latest(deviceName) as AP by serialNumber\n| eval avg_total_bps=round(avg_tx_bps+avg_rx_bps,0), avg_tx_bps=round(avg_tx_bps,0), avg_rx_bps=round(avg_rx_bps,0), max_tx_bps=round(max_tx_bps,0), max_rx_bps=round(max_rx_bps,0)\n| sort - avg_total_bps | head 10\n| table AP serialNumber avg_total_bps avg_tx_bps avg_rx_bps max_tx_bps max_rx_bps"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap_throughput\" (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| where $iface|s$=\"*\" OR interfaceType=$iface|s$\n| stats avg(eval(tonumber(tx)+tonumber(rx))) as avg_tx_rx_bps avg(tx) as avg_tx_bps avg(rx) as avg_rx_bps max(tx) as max_tx_bps max(rx) as max_rx_bps latest(deviceName) as AP by interfaceType serialNumber\n| where isnotnull(avg_tx_rx_bps)\n| sort 0 interfaceType, -avg_tx_rx_bps, serialNumber\n| streamstats count as rank by interfaceType\n| where rank<=10\n| eval avg_tx_rx_bps=round(avg_tx_rx_bps,0), avg_tx_bps=round(avg_tx_bps,0), avg_rx_bps=round(avg_rx_bps,0), max_tx_bps=round(max_tx_bps,0), max_rx_bps=round(max_rx_bps,0)\n| table interfaceType rank AP serialNumber avg_tx_rx_bps avg_tx_bps avg_rx_bps max_tx_bps max_rx_bps"
       }
     }
   },
   "visualizations": {
     "viz_trend": {
       "type": "splunk.line",
-      "title": "Total throughput (bit/s)",
+      "title": "Throughput by interface (bit/s)",
       "dataSources": {
         "primary": "ds_trend"
       },
       "options": {
         "x": "> primary | seriesByName('_time')",
-        "y": "> primary | frameBySeriesNames('tx_bps', 'rx_bps')",
+        "y": "> primary | frameWithoutInternalFields() | frameBySeriesTypes('number')",
         "legendDisplay": "bottom",
         "nullValueDisplay": "gaps"
       }
     },
     "viz_top": {
       "type": "splunk.table",
-      "title": "Top 10 access points",
+      "title": "Top 10 access points per interface",
       "dataSources": {
         "primary": "ds_top"
       },
@@ -90,9 +90,28 @@
       },
       "eventHandlers": [
         {
-          "type": "drilldown.customUrl",
+          "type": "drilldown.linkToDashboard",
           "options": {
-            "url": "/app/aruba_central_poc/access_point?form.serial=$row.serialNumber.value$&form.site=$site$",
+            "app": "aruba_central_poc",
+            "dashboard": "access_point",
+            "tokens": [
+              {
+                "token": "serial",
+                "value": "row.serialNumber.value"
+              },
+              {
+                "token": "site",
+                "value": "$site$"
+              },
+              {
+                "token": "tr.earliest",
+                "value": "$tr.earliest$"
+              },
+              {
+                "token": "tr.latest",
+                "value": "$tr.latest$"
+              }
+            ],
             "newTab": false
           }
         }

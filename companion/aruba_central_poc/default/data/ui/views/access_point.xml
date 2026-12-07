@@ -16,7 +16,7 @@
     },
     "input_site": {
       "type": "input.text",
-      "title": "Site (wildcard)",
+      "title": "Site name or ID (wildcard)",
       "options": {
         "token": "site",
         "defaultValue": "*"
@@ -36,21 +36,21 @@
       "type": "ds.search",
       "name": "State",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap\" siteName=\"$site$\"\n| where \"$serial$\"=\"*\" OR serialNumber=\"$serial$\"\n| stats latest(deviceName) as AP latest(status) as status latest(clientCount) as sessions latest(cpuUtilization) as cpu_pct latest(memoryUtilization) as mem_pct latest(siteName) as site latest(model) as model latest(firmwareVersion) as firmware by serialNumber\n| eval cpu_pct=tonumber(cpu_pct), mem_pct=tonumber(mem_pct), sessions=tonumber(sessions)"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap\" (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| where $serial|s$=\"*\" OR serialNumber=$serial|s$\n| eval site=coalesce(siteName,siteId,\"Unassigned\"), firmware=coalesce(firmwareVersion,softwareVersion)\n| stats latest(deviceName) as AP latest(status) as status latest(clientCount) as sessions latest(cpuUtilization) as cpu_pct latest(memoryUtilization) as mem_pct latest(site) as site latest(model) as model latest(firmware) as firmware by serialNumber\n| eval cpu_pct=tonumber(cpu_pct), mem_pct=tonumber(mem_pct), sessions=tonumber(sessions)"
       }
     },
     "ds_util": {
       "type": "ds.search",
       "name": "Utilisation",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap\" siteName=\"$site$\"\n| where \"$serial$\"=\"*\" OR serialNumber=\"$serial$\"\n| timechart span=5m max(cpuUtilization) as cpu_pct max(memoryUtilization) as mem_pct max(clientCount) as sessions"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap\" (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| where $serial|s$=\"*\" OR serialNumber=$serial|s$\n| timechart span=5m max(cpuUtilization) as cpu_pct max(memoryUtilization) as mem_pct max(clientCount) as sessions"
       }
     },
     "ds_tp": {
       "type": "ds.search",
       "name": "Throughput",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap_throughput\" siteName=\"$site$\"\n| where \"$serial$\"=\"*\" OR serialNumber=\"$serial$\"\n| timechart span=5m avg(tx) as tx avg(rx) as rx by interfaceType"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap_throughput\" (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| where $serial|s$=\"*\" OR serialNumber=$serial|s$\n| timechart limit=0 span=5m avg(tx) as TX avg(rx) as RX by interfaceType useother=false usenull=false"
       }
     }
   },
@@ -86,7 +86,7 @@
       },
       "options": {
         "x": "> primary | seriesByName('_time')",
-        "y": "> primary | frameBySeriesTypes('number')",
+        "y": "> primary | frameWithoutInternalFields() | frameBySeriesTypes('number')",
         "legendDisplay": "bottom",
         "nullValueDisplay": "gaps"
       }

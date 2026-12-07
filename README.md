@@ -42,7 +42,9 @@ Splunk Cloud: upload the package as a private app. In Victoria Experience, modul
 head tier. The KV store requirement applies there as well.
 
 1. Install the package (`Apps > Manage Apps > Install app from file`, or `splunk install app <file>`), restart.
-2. Create an index (for example `aruba`). The inputs default to `index = default`.
+2. Create an index (for example `aruba`) and select it when configuring each input. The inputs
+   default to `index = default`. If you install the companion dashboards, point their
+   [search macro](companion/aruba_central_poc/README.md) at the same index.
 3. The KV store must be running on the instance that runs the inputs (`splunk show kvstore-status`).
 
 Outbound access from the input host: the token URL (`sso.common.cloud.hpe.com:443`) and the API base URL

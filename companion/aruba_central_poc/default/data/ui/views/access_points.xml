@@ -16,7 +16,7 @@
     },
     "input_site": {
       "type": "input.text",
-      "title": "Site (wildcard)",
+      "title": "Site name or ID (wildcard)",
       "options": {
         "token": "site",
         "defaultValue": "*"
@@ -40,6 +40,10 @@
           {
             "label": "OFFLINE",
             "value": "OFFLINE"
+          },
+          {
+            "label": "Not online",
+            "value": "NOT_ONLINE"
           }
         ]
       }
@@ -50,7 +54,7 @@
       "type": "ds.search",
       "name": "Access points",
       "options": {
-        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap\" siteName=\"$site$\"\n| stats latest(deviceName) as AP latest(status) as status latest(clientCount) as sessions latest(cpuUtilization) as cpu_pct latest(memoryUtilization) as mem_pct latest(siteName) as site latest(model) as model latest(firmwareVersion) as firmware latest(clusterId) as clusterId latest(clusterName) as swarm latest(_time) as last_poll by serialNumber\n| join type=left max=1 clusterId\n    [ search `aruba_central_index` sourcetype=\"aruba:central:swarm\"\n      | stats latest(conductorDeviceName) as conductor latest(conductorSerialNumber) as conductor_serial by clusterId ]\n| eval cpu_pct=tonumber(cpu_pct), mem_pct=tonumber(mem_pct), sessions=tonumber(sessions)\n| eval last_poll=strftime(last_poll, \"%Y-%m-%d %H:%M:%S\")\n| eval wanted=\"$status$\"\n| where wanted=\"*\" OR status=wanted\n| table AP serialNumber status sessions cpu_pct mem_pct site swarm conductor conductor_serial model firmware last_poll\n| sort status AP"
+        "query": "`aruba_central_index` sourcetype=\"aruba:central:ap\" (siteName=$site|s$ OR siteId=$site|s$ OR (NOT siteName=* AND NOT siteId=*))\n| where $site|s$=\"*\" OR isnotnull(siteName) OR isnotnull(siteId)\n| eval site=coalesce(siteName,siteId,\"Unassigned\"), firmware=coalesce(firmwareVersion,softwareVersion)\n| stats latest(deviceName) as AP latest(status) as status latest(clientCount) as sessions latest(cpuUtilization) as cpu_pct latest(memoryUtilization) as mem_pct latest(site) as site latest(model) as model latest(firmware) as firmware latest(clusterId) as clusterId latest(clusterName) as swarm latest(_time) as last_poll by serialNumber\n| join type=left max=1 clusterId\n    [ search `aruba_central_index` sourcetype=\"aruba:central:swarm\"\n      | stats latest(conductorDeviceName) as conductor latest(conductorSerialNumber) as conductor_serial by clusterId ]\n| eval cpu_pct=tonumber(cpu_pct), mem_pct=tonumber(mem_pct), sessions=tonumber(sessions)\n| eval last_poll=strftime(last_poll, \"%Y-%m-%d %H:%M:%S\")\n| eval wanted=$status|s$\n| where wanted=\"*\" OR status=wanted OR (wanted=\"NOT_ONLINE\" AND status!=\"ONLINE\")\n| table AP serialNumber status sessions cpu_pct mem_pct site swarm conductor conductor_serial model firmware last_poll\n| sort status AP"
       }
     }
   },
@@ -66,9 +70,28 @@
       },
       "eventHandlers": [
         {
-          "type": "drilldown.customUrl",
+          "type": "drilldown.linkToDashboard",
           "options": {
-            "url": "/app/aruba_central_poc/access_point?form.serial=$row.serialNumber.value$&form.site=$site$",
+            "app": "aruba_central_poc",
+            "dashboard": "access_point",
+            "tokens": [
+              {
+                "token": "serial",
+                "value": "row.serialNumber.value"
+              },
+              {
+                "token": "site",
+                "value": "$site$"
+              },
+              {
+                "token": "tr.earliest",
+                "value": "$tr.earliest$"
+              },
+              {
+                "token": "tr.latest",
+                "value": "$tr.latest$"
+              }
+            ],
             "newTab": false
           }
         }
