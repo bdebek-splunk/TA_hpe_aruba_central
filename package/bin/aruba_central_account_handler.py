@@ -21,6 +21,7 @@ from aruba_central_common import (
     ACCOUNT_CONF,
     ADDON_NAME,
     TOKEN_REALM,
+    ConfigurationError,
     apply_log_level,
     get_proxies,
 )
@@ -169,7 +170,11 @@ class ArubaCentralAccountHandler(AdminExternalHandler):
         # fails still leaves a trace.
         logger.info("action=account_validation mode=%s %s",
                     "edit" if editing else "create", self._audit(account, secret_entered))
-        validate_account(account, proxies=get_proxies(logger, self.getSessionKey()), logger=logger)
+        try:
+            proxies = get_proxies(logger, self.getSessionKey())
+        except ConfigurationError as exc:
+            raise RestError(400, str(exc)) from None
+        validate_account(account, proxies=proxies, logger=logger)
 
     def _drop_cached_token(self):
         try:

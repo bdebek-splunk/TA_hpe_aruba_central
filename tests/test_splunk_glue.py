@@ -92,15 +92,39 @@ def test_build_client_uses_account(monkeypatch):
     assert client.token_url == ACCOUNT["token_url"]
 
 
-def test_get_proxies_handles_missing_settings(monkeypatch):
+@pytest.mark.parametrize("error", [
+    common.conf_manager.ConfManagerException("private proxy configuration"),
+    common.conf_manager.ConfStanzaNotExistException("private proxy credential"),
+])
+def test_proxy_read_failure_stops_collection(monkeypatch, caplog, error):
     def boom(*a, **k):
-        raise RuntimeError("no settings")
+        raise error
 
     monkeypatch.setattr(common.conf_manager, "get_proxy_dict", boom)
-    assert common.get_proxies(logging.getLogger("t"), "sk") is None
+    monkeypatch.setattr(common, "get_account", lambda *a: ACCOUNT)
+    monkeypatch.setattr(common, "ArubaCentralClient", lambda **k: pytest.fail("constructed Aruba client"))
+    with pytest.raises(common.ConfigurationError, match="Cannot read proxy settings") as caught:
+        common.build_client("sk", "acc", logging.getLogger("t"))
+    assert "private proxy" not in str(caught.value)
+    assert "private proxy" not in caplog.text
+    assert "action=proxy_settings_read_failed" in caplog.text
+
+
+@pytest.mark.parametrize("enabled,expected", [
+    ("", None),  # Default shipped by UCC before the proxy is configured.
+    ("0", None),
+    ("1", {"http": "http://p.corp:8080", "https": "http://p.corp:8080"}),
+])
+def test_readable_proxy_settings(monkeypatch, enabled, expected):
     monkeypatch.setattr(common.conf_manager, "get_proxy_dict",
-                        lambda *a, **k: {"proxy_enabled": "1", "proxy_url": "p.corp", "proxy_port": "8080"})
-    assert common.get_proxies(logging.getLogger("t"), "sk")["https"] == "http://p.corp:8080"
+                        lambda *a, **k: {"proxy_enabled": enabled, "proxy_url": "p.corp", "proxy_port": "8080"})
+    assert common.get_proxies(logging.getLogger("t"), "sk") == expected
+
+
+def test_invalid_proxy_enabled_setting_stops_collection(monkeypatch):
+    monkeypatch.setattr(common.conf_manager, "get_proxy_dict", lambda *a: {"proxy_enabled": "ture"})
+    with pytest.raises(common.ConfigurationError, match="Invalid proxy enabled setting"):
+        common.get_proxies(logging.getLogger("t"), "sk")
 
 
 class FakeInputs:
@@ -203,6 +227,16 @@ def captured_validation(monkeypatch):
     monkeypatch.setattr(acct, "get_proxies", lambda logger, sk: None)
     monkeypatch.setattr(acct, "validate_account", lambda account, **k: captured.update(account))
     return captured
+
+
+def test_account_validation_reports_proxy_error_before_network(captured_validation, monkeypatch):
+    def boom(*a, **k):
+        raise common.ConfigurationError("Cannot read proxy settings. Check Configuration > Proxy.")
+
+    monkeypatch.setattr(acct, "get_proxies", boom)
+    with pytest.raises(RestError, match="Cannot read proxy settings"):
+        _bare_account_handler(ACCOUNT)._validate(editing=False)
+    assert captured_validation == {}
 
 
 @pytest.mark.parametrize("mask", ["******", "********"])

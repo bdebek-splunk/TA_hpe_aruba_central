@@ -81,8 +81,11 @@ Saving the account requests a token and calls `GET /network-monitoring/v1/aps?li
 
 ### Proxy and logging
 
-`Configuration > Proxy`: HTTP proxy (CONNECT for HTTPS) with optional credentials. `Configuration > Logging`:
-log level for all inputs.
+`Configuration > Proxy`: HTTP proxy (CONNECT for HTTPS) with optional credentials. Account validation and
+scheduled inputs use this setting for Aruba requests. When it is disabled, Aruba requests connect directly.
+If you currently use environment proxy variables, configure that proxy in the add-on instead. The add-on
+stops Aruba requests if it cannot read the proxy settings or decrypt a stored proxy password.
+`Configuration > Logging` controls the log level for all inputs.
 
 TLS-inspecting proxies: the add-on verifies certificates with its bundled CA list (certifi). To trust a
 corporate CA, add `REQUESTS_CA_BUNDLE=/path/to/ca-bundle.pem` to `$SPLUNK_HOME/etc/splunk-launch.conf` and

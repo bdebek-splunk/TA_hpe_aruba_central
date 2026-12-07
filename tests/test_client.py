@@ -297,6 +297,19 @@ PROXY = {"https": "http://p:3128"}
 API_URL = "https://de3.api.central.arubanetworks.com/network-monitoring/v1/aps"
 
 
+@pytest.mark.parametrize("proxies", [PROXY, None], ids=["proxy", "direct"])
+def test_aruba_routing_uses_only_addon_proxy_settings(make_client, monkeypatch, proxies):
+    monkeypatch.setenv("https_proxy", "http://environment-proxy.example:8080")
+    monkeypatch.setenv("all_proxy", "http://fallback-proxy.example:8080")
+    monkeypatch.setenv("no_proxy", "de3.api.central.arubanetworks.com")
+
+    with requests.Session() as session:
+        make_client(session, proxies=proxies)
+        settings = session.merge_environment_settings(API_URL, {}, None, None, None)
+        assert settings["proxies"] == (proxies or {})
+        assert session.trust_env is False
+
+
 @pytest.fixture
 def ca_file(tmp_path):
     path = tmp_path / "corp-ca.pem"
