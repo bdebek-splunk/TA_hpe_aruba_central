@@ -5,18 +5,20 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      e2e:
-        description: "Run the Docker end-to-end test (Splunk 10.6.1 + mock API)"
-        type: boolean
-        default: false
+
+# A new push to the same pull request cancels the run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
+# Runners are pinned to ubuntu-24.04: actions/setup-python publishes no Python 3.9 for Ubuntu 26.04
+# (ubuntu-latest since late 2026), and the add-on still supports Splunk's Python 3.9 runtime.
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -41,7 +43,7 @@ jobs:
 
   build:
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -68,10 +70,12 @@ jobs:
             dist/*.tar.gz
             dist/*.appinspect.json
 
+  # Splunk 10.6.1 + TLS mock of the API. Runs on every pull request and push: the REST handlers,
+  # restmap.conf and credential handling only show their real behaviour inside splunkd.
   e2e:
-    if: github.event_name == 'workflow_dispatch' && inputs.e2e
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -83,3 +87,18 @@ jobs:
       - name: Splunk logs on failure
         if: failure()
         run: docker exec aruba-e2e-splunk bash -c 'tail -n 200 /opt/splunk/var/log/splunk/ta_hpe_aruba_central_*.log' || true
+
+  # Single required status check for branch protection: fails unless every job above succeeded.
+  ci-ok:
+    if: always()
+    needs: [test, build, e2e]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: All jobs succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || { echo "::error::a required job did not succeed ($r)"; exit 1; }
+          done
