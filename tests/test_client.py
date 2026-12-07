@@ -210,16 +210,18 @@ def test_paginate_follows_next_cursor_with_documented_shape(make_client):
     assert session.gets[1]["params"] == {"filter": "x", "limit": 1000, "next": "2"}
 
 
-def test_paginate_stops_on_repeated_cursor(make_client):
-    page = {"items": [{"a": 1}], "next": "5"}
-    session = FakeSession([token_ok()], [FakeResponse(200, page)] * 3)
-    items = list(make_client(session).paginate("/x"))
-    assert len(items) == 2
+def test_paginate_rejects_repeated_cursor_before_yielding_that_page(make_client):
+    pages = [{"items": [{"a": 1}], "next": "5"}, {"items": [{"a": 2}], "next": 5}]
+    session = FakeSession([token_ok()], [FakeResponse(200, page) for page in pages])
+    items = make_client(session).paginate("/x")
+    assert next(items) == {"a": 1}
+    with pytest.raises(ArubaCentralApiError, match="Repeated pagination cursor"):
+        next(items)
     assert len(session.gets) == 2
 
 
-def test_paginate_stops_on_empty_page(make_client):
-    session = FakeSession([token_ok()], [FakeResponse(200, {"items": [], "next": "9"})])
+def test_paginate_stops_on_empty_last_page(make_client):
+    session = FakeSession([token_ok()], [FakeResponse(200, {"items": [], "next": None, "total": 0})])
     assert list(make_client(session).paginate("/x")) == []
 
 
@@ -263,19 +265,20 @@ def test_paginate_offset_advances_by_items_received_not_limit(make_client):
 
 def test_paginate_offset_without_total_stops_on_empty_page(make_client):
     sites = SITES[:150]
-    pages = [offset_page(sites, o, 100, total=False) for o in (0, 100, 200)]
+    pages = [offset_page(sites, o, 100, total=False) for o in (0, 100, 150)]
     session = FakeSession([token_ok()], pages)
     assert list(make_client(session).paginate("/s", limit=100, paging="offset")) == sites
-    assert len(session.gets) == 3
+    assert [get["params"]["offset"] for get in session.gets] == [0, 100, 150]
 
 
-def test_paginate_offset_stops_when_server_ignores_offset(make_client, caplog):
+def test_paginate_offset_rejects_a_response_with_the_wrong_offset(make_client):
     same_page = offset_page(SITES, 0, 100)
     session = FakeSession([token_ok()], [same_page] * 3)
-    items = list(make_client(session).paginate("/s", limit=100, paging="offset"))
-    assert items == SITES[:100]
+    items = make_client(session).paginate("/s", limit=100, paging="offset")
+    assert [next(items) for _ in range(100)] == SITES[:100]
+    with pytest.raises(ArubaCentralApiError, match="Unexpected pagination offset"):
+        next(items)
     assert len(session.gets) == 2
-    assert "reason=repeated_page" in caplog.text
 
 
 def test_paginate_rejects_unknown_paging_style(make_client):

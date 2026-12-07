@@ -110,6 +110,10 @@ def collect(ctx) -> None:
             break
         except ArubaCentralApiError as exc:
             ctx.log_error(exc, path)
+            if exc.path == path and exc.status in (400, 404):
+                # An AP can lack this interface or disappear after discovery.
+                failures = 0
+                continue
             failures += 1
             if exc.status == 429 or failures >= MAX_CONSECUTIVE_FAILURES:
                 ctx.logger.warning("action=throughput_aborted processed=%d of=%d", n - 1, len(aps))
