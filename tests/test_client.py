@@ -6,7 +6,9 @@ import requests
 from aruba_central_client import (
     ArubaCentralApiError,
     ArubaCentralAuthError,
+    ArubaCentralClient,
     ArubaCentralConnectionError,
+    ArubaCentralEndpointError,
     RateLimiter,
     TokenStore,
     _retry_after_seconds,
@@ -34,8 +36,17 @@ def test_token_request_is_form_encoded_client_credentials(make_client):
     assert post["url"] == "https://sso.common.cloud.hpe.com/as/token.oauth2"
     assert post["data"] == {"grant_type": "client_credentials", "client_id": "cid", "client_secret": "secret"}
     assert post["headers"]["Content-Type"] == "application/x-www-form-urlencoded"
+    assert post["allow_redirects"] is False
     assert session.gets[0]["headers"]["Authorization"] == "Bearer tok-1"
+    assert session.gets[0]["allow_redirects"] is False
     assert session.gets[0]["url"] == "https://de3.api.central.arubanetworks.com/network-monitoring/v1/aps"
+
+
+def test_api_request_path_must_be_relative_to_configured_origin(make_client):
+    session = FakeSession()
+    with pytest.raises(ArubaCentralEndpointError, match="path must start with a slash"):
+        make_client(session).get_json("not-an-absolute-path")
+    assert session.posts == session.gets == []
 
 
 def test_token_is_cached_in_memory_and_store(make_client):
@@ -79,14 +90,47 @@ def test_broken_token_store_does_not_stop_collection(make_client):
 
 def test_token_rejected_raises_auth_error(make_client):
     session = FakeSession([FakeResponse(401, {"error": "invalid_client", "error_description": "bad secret"})])
-    with pytest.raises(ArubaCentralAuthError, match="bad secret"):
+    with pytest.raises(ArubaCentralAuthError, match="HTTP 401") as err:
         make_client(session).get_json("/a")
+    assert "bad secret" not in str(err.value)
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize("endpoint", ["oauth", "api"])
+def test_redirect_response_is_reported_without_following(status, endpoint, make_client):
+    redirect = FakeResponse(status, headers={"Location": "https://redirect.example.com"})
+    session = FakeSession([redirect]) if endpoint == "oauth" else FakeSession([token_ok()], [redirect])
+    with pytest.raises(ArubaCentralApiError, match="HTTP %d" % status):
+        make_client(session).get_json("/a")
+    assert session.posts[0]["allow_redirects"] is False
+    assert len(session.posts) == 1
+    if endpoint == "api":
+        assert session.gets[0]["allow_redirects"] is False
+        assert len(session.gets) == 1
+    else:
+        assert session.gets == []
 
 
 def test_token_without_access_token_raises(make_client):
     session = FakeSession([FakeResponse(200, {"foo": "bar"})])
     with pytest.raises(ArubaCentralAuthError):
         make_client(session).get_json("/a")
+
+
+def test_invalid_token_expiry_is_reported_without_raw_value(make_client):
+    session = FakeSession([token_ok(expires_in="private-response-content")])
+    with pytest.raises(ArubaCentralAuthError, match="invalid expiry") as err:
+        make_client(session).access_token()
+    assert "private-response-content" not in str(err.value)
+    assert err.value.__suppress_context__
+
+
+def test_unusable_bearer_is_rejected_before_use(make_client):
+    session = FakeSession([token_ok("private response value")])
+    with pytest.raises(ArubaCentralAuthError, match="usable access_token") as err:
+        make_client(session).get_json("/a")
+    assert "private response value" not in str(err.value)
+    assert session.gets == []
 
 
 def test_token_connection_error(make_client):
@@ -105,8 +149,9 @@ def test_401_refreshes_token_once(make_client):
 def test_second_401_raises_auth_error(make_client):
     session = FakeSession([token_ok("t1"), token_ok("t2")],
                           [FakeResponse(401, {}), FakeResponse(401, {"message": "nope"})])
-    with pytest.raises(ArubaCentralAuthError):
+    with pytest.raises(ArubaCentralAuthError, match="HTTP 401") as err:
         make_client(session).get_json("/a")
+    assert "nope" not in str(err.value)
 
 
 def test_429_honours_retry_after(make_client):
@@ -142,9 +187,10 @@ def test_connection_error_retried_then_raised(make_client):
 
 def test_4xx_not_retried(make_client):
     session = FakeSession([token_ok()], [FakeResponse(400, {"message": "site-id is required"})])
-    with pytest.raises(ArubaCentralApiError, match="site-id is required") as err:
+    with pytest.raises(ArubaCentralApiError, match="HTTP 400") as err:
         make_client(session).get_json("/a")
     assert err.value.status == 400
+    assert "site-id is required" not in str(err.value)
     assert len(session.gets) == 1
 
 
@@ -164,16 +210,18 @@ def test_paginate_follows_next_cursor_with_documented_shape(make_client):
     assert session.gets[1]["params"] == {"filter": "x", "limit": 1000, "next": "2"}
 
 
-def test_paginate_stops_on_repeated_cursor(make_client):
-    page = {"items": [{"a": 1}], "next": "5"}
-    session = FakeSession([token_ok()], [FakeResponse(200, page)] * 3)
-    items = list(make_client(session).paginate("/x"))
-    assert len(items) == 2
+def test_paginate_rejects_repeated_cursor_before_yielding_that_page(make_client):
+    pages = [{"items": [{"a": 1}], "next": "5"}, {"items": [{"a": 2}], "next": 5}]
+    session = FakeSession([token_ok()], [FakeResponse(200, page) for page in pages])
+    items = make_client(session).paginate("/x")
+    assert next(items) == {"a": 1}
+    with pytest.raises(ArubaCentralApiError, match="Repeated pagination cursor"):
+        next(items)
     assert len(session.gets) == 2
 
 
-def test_paginate_stops_on_empty_page(make_client):
-    session = FakeSession([token_ok()], [FakeResponse(200, {"items": [], "next": "9"})])
+def test_paginate_stops_on_empty_last_page(make_client):
+    session = FakeSession([token_ok()], [FakeResponse(200, {"items": [], "next": None, "total": 0})])
     assert list(make_client(session).paginate("/x")) == []
 
 
@@ -217,19 +265,20 @@ def test_paginate_offset_advances_by_items_received_not_limit(make_client):
 
 def test_paginate_offset_without_total_stops_on_empty_page(make_client):
     sites = SITES[:150]
-    pages = [offset_page(sites, o, 100, total=False) for o in (0, 100, 200)]
+    pages = [offset_page(sites, o, 100, total=False) for o in (0, 100, 150)]
     session = FakeSession([token_ok()], pages)
     assert list(make_client(session).paginate("/s", limit=100, paging="offset")) == sites
-    assert len(session.gets) == 3
+    assert [get["params"]["offset"] for get in session.gets] == [0, 100, 150]
 
 
-def test_paginate_offset_stops_when_server_ignores_offset(make_client, caplog):
+def test_paginate_offset_rejects_a_response_with_the_wrong_offset(make_client):
     same_page = offset_page(SITES, 0, 100)
     session = FakeSession([token_ok()], [same_page] * 3)
-    items = list(make_client(session).paginate("/s", limit=100, paging="offset"))
-    assert items == SITES[:100]
+    items = make_client(session).paginate("/s", limit=100, paging="offset")
+    assert [next(items) for _ in range(100)] == SITES[:100]
+    with pytest.raises(ArubaCentralApiError, match="Unexpected pagination offset"):
+        next(items)
     assert len(session.gets) == 2
-    assert "reason=repeated_page" in caplog.text
 
 
 def test_paginate_rejects_unknown_paging_style(make_client):
@@ -344,7 +393,7 @@ def test_request_line_is_debug_only(make_client, caplog):
     assert ("action=request method=GET host=de3.api.central.arubanetworks.com "
             "path=/network-monitoring/v1/aps status=200") in caplog.text
     assert ("action=request method=POST host=sso.common.cloud.hpe.com "
-            "path=/as/token.oauth2 status=200") in caplog.text
+            "path=- status=200") in caplog.text
     assert "SUPERTOKEN" not in caplog.text
     assert "secret" not in caplog.text
 
@@ -380,21 +429,43 @@ def test_secret_and_token_not_logged(make_client, caplog):
     assert "secret" not in caplog.text
 
 
-def test_request_line_never_logs_url_credentials(fake_session_cls, caplog):
+@pytest.mark.parametrize("field,value", [
+    ("base_url", "http://api.example.com"),
+    ("base_url", "https://api.example.com/prefix"),
+    ("base_url", "https://api.example.com:0"),
+    ("token_url", "https://u:pw@sso.example.com/token"),
+    ("token_url", "https://sso.example.com:65536/token"),
+    ("token_url", "https://sso.example.com/token?private=value"),
+    ("token_url", "https://sso.example.com/token#fragment"),
+    ("token_url", "https://sso.example.com/token\n"),
+    ("token_url", "https://sso..example.com/token"),
+])
+def test_runtime_rejects_invalid_urls_before_requests(field, value):
+    session = FakeSession()
+    urls = {"base_url": "https://api.example.com", "token_url": "https://sso.example.com/token"}
+    urls[field] = value
+    with pytest.raises(ArubaCentralEndpointError, match="must be an HTTPS host") as err:
+        ArubaCentralClient(**urls, client_id="cid", client_secret="secret", session=session)
+    assert session.posts == session.gets == []
+    assert value not in str(err.value)
+
+
+def test_token_request_logs_origin_without_configured_path(caplog):
     import logging
 
-    from aruba_central_client import ArubaCentralClient
-
-    logger = logging.getLogger("aruba_request_userinfo")
+    logger = logging.getLogger("aruba_token_request")
     logger.setLevel(logging.DEBUG)
     caplog.set_level(logging.DEBUG)
-    session = fake_session_cls([token_ok()], [FakeResponse(200, {"items": []})])
-    ArubaCentralClient(
-        base_url="https://u:pw@api.example.com:8443",
-        token_url="https://u:pw@sso.example.com/as/token.oauth2",
+    session = FakeSession([requests.exceptions.ConnectTimeout("private-exception-content")])
+    client = ArubaCentralClient(
+        base_url="https://api.example.com:8443/",
+        token_url="https://sso.example.com:9443/private-token-path",
         client_id="cid", client_secret="secret", max_rps=10, logger=logger,
         session=session, sleep=lambda _s: None,
-    ).get_json("/x")
-    assert "host=api.example.com path=/x" in caplog.text
-    assert "host=sso.example.com path=/as/token.oauth2" in caplog.text
-    assert "pw" not in caplog.text
+    )
+    with pytest.raises(ArubaCentralConnectionError, match="ConnectTimeout") as err:
+        client.access_token()
+    assert "host=sso.example.com path=- status=ConnectTimeout" in caplog.text
+    assert "private-token-path" not in caplog.text + str(err.value)
+    assert "private-exception-content" not in caplog.text + str(err.value)
+    assert err.value.__suppress_context__

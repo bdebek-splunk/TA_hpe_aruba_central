@@ -205,8 +205,9 @@ def captured_validation(monkeypatch):
     return captured
 
 
-def test_edit_with_placeholder_uses_stored_secret(captured_validation):
-    payload = dict(ACCOUNT, client_secret="******")
+@pytest.mark.parametrize("mask", ["******", "********"])
+def test_edit_with_placeholder_uses_stored_secret(captured_validation, mask):
+    payload = dict(ACCOUNT, client_secret=mask)
     _bare_account_handler(payload, stored=dict(ACCOUNT, client_secret="real"))._validate(editing=True)
     assert captured_validation["client_secret"] == "real"
 
@@ -215,7 +216,7 @@ def test_edit_with_placeholder_uses_stored_secret(captured_validation):
     ("token_url", "Token URL"),
     ("base_url", "API Base URL"),
 ])
-@pytest.mark.parametrize("kept_secret", ["******", ""])
+@pytest.mark.parametrize("kept_secret", ["******", "********", ""])
 def test_edit_changing_url_requires_secret(captured_validation, field, label, kept_secret):
     payload = dict(ACCOUNT, client_secret=kept_secret, **{field: "https://attacker.example.com/x"})
     handler = _bare_account_handler(payload, stored=dict(ACCOUNT, client_secret="real"))
@@ -239,9 +240,20 @@ def test_edit_changing_url_with_new_secret_is_validated(captured_validation):
 
 
 def test_edit_url_cosmetic_difference_keeps_secret(captured_validation):
-    payload = dict(ACCOUNT, client_secret="******", base_url=ACCOUNT["base_url"].upper() + "/")
+    uppercase_host = "https://" + ACCOUNT["base_url"].split("://", 1)[1].upper()
+    payload = dict(ACCOUNT, client_secret="******", base_url=uppercase_host + "/")
     _bare_account_handler(payload, stored=dict(ACCOUNT, client_secret="real"))._validate(editing=True)
     assert captured_validation["client_secret"] == "real"
+
+
+@pytest.mark.parametrize("path", ["/Token", "/token/"])
+def test_edit_token_path_change_requires_secret(captured_validation, path):
+    host = "https://sso.example.com"
+    payload = dict(ACCOUNT, client_secret="********", token_url=host + path)
+    stored = dict(ACCOUNT, client_secret="real", token_url=host + "/token")
+    with pytest.raises(RestError, match="Enter the client secret again"):
+        _bare_account_handler(payload, stored=stored)._validate(editing=True)
+    assert not captured_validation
 
 
 def test_edit_omitted_urls_are_taken_from_stored(captured_validation):
@@ -318,9 +330,20 @@ def test_regular_edit_is_validated(monkeypatch):
     assert _edit_handler(monkeypatch, dict(ACCOUNT)) == ["validate", "drop_token", "save"]
 
 
-def test_create_requires_all_fields(captured_validation):
+def test_empty_secret_is_omitted_when_keeping_stored_secret(monkeypatch, captured_validation):
+    h = _bare_account_handler({"client_secret": ""}, stored=dict(ACCOUNT, client_secret="real"))
+    h._drop_cached_token = lambda: None
+    saved = {}
+    monkeypatch.setattr(acct.AdminExternalHandler, "handleEdit", lambda self, conf: saved.update(self.payload))
+    h.handleEdit(None)
+    assert captured_validation["client_secret"] == "real"
+    assert "client_secret" not in saved
+
+
+@pytest.mark.parametrize("value", ["", "******", "********"])
+def test_create_requires_new_secret(captured_validation, value):
     with pytest.raises(RestError, match="client_secret"):
-        _bare_account_handler(dict(ACCOUNT, client_secret=""))._validate(editing=False)
+        _bare_account_handler(dict(ACCOUNT, client_secret=value))._validate(editing=False)
 
 
 def test_drop_cached_token(monkeypatch):

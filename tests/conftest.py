@@ -86,12 +86,13 @@ class FakeSession:
             raise item
         return item
 
-    def post(self, url, data=None, headers=None, timeout=None):
-        self.posts.append({"url": url, "data": data, "headers": headers})
+    def post(self, url, data=None, headers=None, timeout=None, allow_redirects=True):
+        self.posts.append({"url": url, "data": data, "headers": headers, "allow_redirects": allow_redirects})
         return self._next(self.token_responses)
 
-    def get(self, url, params=None, headers=None, timeout=None):
-        self.gets.append({"url": url, "params": dict(params or {}), "headers": dict(headers or {})})
+    def get(self, url, params=None, headers=None, timeout=None, allow_redirects=True):
+        self.gets.append({"url": url, "params": dict(params or {}), "headers": dict(headers or {}),
+                          "allow_redirects": allow_redirects})
         return self._next(self.get_responses)
 
 
