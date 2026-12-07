@@ -242,6 +242,8 @@
                     "name": "aruba_central_wireless",
                     "title": "Wireless (APs and Swarms)",
                     "inputHelperModule": "aruba_central_wireless_helper",
+                    "restHandlerModule": "aruba_central_checkpoint_handler",
+                    "restHandlerClass": "ArubaCentralInputHandler",
                     "disableNewInput": true,
                     "entity": [
                         {
@@ -270,6 +272,13 @@
                             "field": "account",
                             "help": "Account to use for this input.",
                             "required": true,
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Select an existing account.",
+                                    "pattern": "^[a-zA-Z]\\w{0,49}$"
+                                }
+                            ],
                             "options": {
                                 "referenceName": "account"
                             }
@@ -331,6 +340,13 @@
                             "field": "account",
                             "help": "Account to use for this input.",
                             "required": true,
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Select an existing account.",
+                                    "pattern": "^[a-zA-Z]\\w{0,49}$"
+                                }
+                            ],
                             "options": {
                                 "referenceName": "account"
                             }
@@ -363,6 +379,13 @@
                             "defaultValue": "WIRELESS",
                             "help": "WIRELESS: aggregated radio throughput. WIRED: wired uplink. LTE: modem.",
                             "required": true,
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Interface type must be WIRELESS, WIRED or LTE.",
+                                    "pattern": "^(WIRELESS|WIRED|LTE)$"
+                                }
+                            ],
                             "options": {
                                 "disableSearch": true,
                                 "autoCompleteFields": [
@@ -387,6 +410,8 @@
                     "name": "aruba_central_inventory",
                     "title": "Inventory (Devices)",
                     "inputHelperModule": "aruba_central_inventory_helper",
+                    "restHandlerModule": "aruba_central_checkpoint_handler",
+                    "restHandlerClass": "ArubaCentralInputHandler",
                     "disableNewInput": true,
                     "entity": [
                         {
@@ -415,6 +440,13 @@
                             "field": "account",
                             "help": "Account to use for this input.",
                             "required": true,
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Select an existing account.",
+                                    "pattern": "^[a-zA-Z]\\w{0,49}$"
+                                }
+                            ],
                             "options": {
                                 "referenceName": "account"
                             }
@@ -476,6 +508,13 @@
                             "field": "account",
                             "help": "Account to use for this input.",
                             "required": true,
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Select an existing account.",
+                                    "pattern": "^[a-zA-Z]\\w{0,49}$"
+                                }
+                            ],
                             "options": {
                                 "referenceName": "account"
                             }

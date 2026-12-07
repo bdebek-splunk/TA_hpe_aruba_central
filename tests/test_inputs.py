@@ -262,6 +262,19 @@ def test_throughput_interface_change_resets_checkpoint(monkeypatch):
     assert ckpt.data["aruba_central_ap_throughput_t1"]["interface_type"] == "WIRED"
 
 
+def test_throughput_invalid_interface_type_warns_and_uses_wireless(monkeypatch, caplog):
+    ckpt = FakeCheckpointer()
+    monkeypatch.setattr(tp, "get_checkpointer", lambda _sk: ckpt)
+    client = _throughput_client([{"serialNumber": "S1"}], lambda _s: {"graph": {"keys": [], "samples": []}})
+    ctx = make_ctx(client, {"index": "aruba", "account": "acc", "interface_type": "ETHERNET"},
+                   name="aruba_central_ap_throughput://t1")
+    caplog.set_level(logging.WARNING, logger="test")
+    tp.collect(ctx)
+    assert "action=interface_type_invalid value=ETHERNET using=WIRELESS" in caplog.text
+    [trend_call] = [c for c in client.calls if c[0] == "get"]
+    assert trend_call[2]["interface-type"] == "WIRELESS"
+
+
 def test_throughput_aborts_on_auth_error_but_keeps_progress(monkeypatch):
     ckpt = FakeCheckpointer()
     monkeypatch.setattr(tp, "get_checkpointer", lambda _sk: ckpt)

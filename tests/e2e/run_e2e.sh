@@ -98,6 +98,22 @@ create_input() {  # type interval [extra -d args]; fails the test on any unexpec
   code=$(curl -sk "${AUTH[@]}" -o /tmp/e2e_body -w "%{http_code}" "$url/e2e_${type#aruba_central_}" -d disabled=0)
   [ "$code" = 200 ] || { echo "FAIL: enabling $type input returned $code: $(head -c 500 /tmp/e2e_body)" >&2; exit 1; }
 }
+# Invalid input fields are refused by the REST handlers, not only by the UI. splunkd answers any
+# error raised by a UCC handler with HTTP 500 (even "not found"), so check the message, and check
+# with splunkd's own data/inputs endpoint (a real 404) that nothing was saved.
+refused() {  # input_type name expected_message [-d args]
+  local type=$1 name=$2 msg=$3 body
+  shift 3
+  body=$(curl -sk "${AUTH[@]}" "$B/TA_hpe_aruba_central_$type?output_mode=json" -d name="$name" "$@")
+  echo "$body" | grep -qF "$msg" || { echo "FAIL: $name not refused with '$msg': $body" >&2; exit 1; }
+  [ "$(rest "$B/data/inputs/$type/$name")" = 404 ] || { echo "FAIL: $name was saved although refused" >&2; exit 1; }
+}
+refused aruba_central_ap_throughput e2e_bad_iface 'Not matching the pattern: ^(WIRELESS|WIRED|LTE)$' \
+  -d account=e2e -d index=main -d interval=300 -d interface_type=ETHERNET
+refused aruba_central_wireless e2e_bad_account "Account 'missing' does not exist" \
+  -d account=missing -d index=main -d interval=60
+echo "invalid input fields refused:   yes"
+
 create_input aruba_central_wireless 60
 throughput_started=$(date +%s)
 create_input aruba_central_ap_throughput 60 -d interface_type=WIRELESS

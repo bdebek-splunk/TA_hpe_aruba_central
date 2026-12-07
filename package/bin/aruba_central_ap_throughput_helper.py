@@ -69,8 +69,11 @@ def trend_params(interface_type, since_epoch, now):
 
 
 def collect(ctx) -> None:
-    interface_type = (ctx.item.get("interface_type") or "WIRELESS").upper()
+    configured = ctx.item.get("interface_type") or "WIRELESS"
+    interface_type = configured.upper()
     if interface_type not in INTERFACE_TYPES:
+        # Inputs saved before the REST validator existed may hold any value.
+        ctx.logger.warning("action=interface_type_invalid value=%s using=WIRELESS", configured)
         interface_type = "WIRELESS"
 
     key = checkpoint_key(ctx.input_type, ctx.name)
