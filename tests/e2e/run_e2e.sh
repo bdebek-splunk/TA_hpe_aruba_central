@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end test: Splunk (default 10.6.1) + mock Aruba Central API.
 #   tests/e2e/run_e2e.sh [path/to/TA.tar.gz]      (build first: scripts/build.sh)
-# Leaves the stack running for inspection; stop with: docker compose -f tests/e2e/docker-compose.yml down -v
+# Starts from a fresh stack and leaves it running for inspection; stop with:
+#   SPLUNK_PASSWORD=unused docker compose -f tests/e2e/docker-compose.yml down -v
+# (compose refuses every command, down included, while SPLUNK_PASSWORD is unset)
 set -euo pipefail
 if [ -n "${1:-}" ]; then
   TA_PKG="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
@@ -36,6 +38,9 @@ search() {
     --data-urlencode "search=$1" | tail -n +2
 }
 
+# A stack left from an earlier run keeps Splunk's etc/var volumes, set up with that run's admin
+# password; the new container's provisioning then fails to log in. Always start fresh.
+docker compose down -v --remove-orphans >/dev/null 2>&1 || true
 docker compose up -d
 wait_mgmt
 
@@ -74,14 +79,29 @@ seen=$(curl -sk -u "e2e_reader:$SPLUNK_PASSWORD" "$MGMT/servicesNS/-/-/storage/p
 [ "$seen" = 0 ] || { echo "FAIL: non-admin role with list_storage_passwords can read the add-on's secrets" >&2; exit 1; }
 echo "secrets hidden from non-admins: yes"
 
-create_input() {  # type interval [extra -d args]
-  local type=$1 interval=$2
+# A user without admin_all_objects must be stopped by splunkd before the add-on's handlers run
+# (the account handler would otherwise send requests to any URL before the write is refused).
+rest "$MGMT/services/authentication/users" -d name=e2e_user -d password="$SPLUNK_PASSWORD" -d roles=user >/dev/null
+LOWPRIV=(-u "e2e_user:$SPLUNK_PASSWORD")
+code=$(curl -sk "${LOWPRIV[@]}" -o /dev/null -w "%{http_code}" "$B/TA_hpe_aruba_central_account" \
+  -d name=e2e_lowpriv "${ACCOUNT[@]}" -d client_secret=e2e-secret)
+[ "$code" = 403 ] || { echo "FAIL: non-admin account create returned $code, expected 403" >&2; exit 1; }
+code=$(curl -sk "${LOWPRIV[@]}" -o /dev/null -w "%{http_code}" "$B/TA_hpe_aruba_central_aruba_central_wireless" \
+  -d name=e2e_lowpriv -d account=e2e -d index=main -d interval=60)
+[ "$code" = 403 ] || { echo "FAIL: non-admin input create returned $code, expected 403" >&2; exit 1; }
+echo "non-admin writes refused:       yes"
+
+create_input() {  # type interval [extra -d args]; fails the test on any unexpected status
+  local type=$1 interval=$2 url code
   shift 2
-  if [ "$(rest "$B/TA_hpe_aruba_central_$type/e2e_${type#aruba_central_}")" != 200 ]; then
-    rest "$B/TA_hpe_aruba_central_$type" -d name="e2e_${type#aruba_central_}" -d account=e2e -d index=main \
-      -d interval="$interval" "$@" >/dev/null
+  url="$B/TA_hpe_aruba_central_$type"
+  if [ "$(rest "$url/e2e_${type#aruba_central_}")" != 200 ]; then
+    code=$(curl -sk "${AUTH[@]}" -o /tmp/e2e_body -w "%{http_code}" "$url" -d name="e2e_${type#aruba_central_}" \
+      -d account=e2e -d index=main -d interval="$interval" "$@")
+    [ "$code" = 201 ] || { echo "FAIL: creating $type input returned $code: $(head -c 500 /tmp/e2e_body)" >&2; exit 1; }
   fi
-  rest "$B/TA_hpe_aruba_central_$type/e2e_${type#aruba_central_}" -d disabled=0 >/dev/null
+  code=$(curl -sk "${AUTH[@]}" -o /tmp/e2e_body -w "%{http_code}" "$url/e2e_${type#aruba_central_}" -d disabled=0)
+  [ "$code" = 200 ] || { echo "FAIL: enabling $type input returned $code: $(head -c 500 /tmp/e2e_body)" >&2; exit 1; }
 }
 create_input aruba_central_wireless 60
 create_input aruba_central_ap_throughput 300 -d interface_type=WIRELESS
