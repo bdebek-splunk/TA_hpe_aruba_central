@@ -100,7 +100,8 @@ def _trend(serial, query):
     t -= dt.timedelta(minutes=t.minute % 5)
     samples = []
     while t <= end:
-        if t > start:
+        # Replay the checkpoint sample on filtered requests so the E2E test checks deduplication.
+        if t > start or (match and t == start):
             seed = int(t.timestamp()) // 300
             samples.append({"data": [1000 + seed % 500, 2000 + seed % 700], "timestamp": _fmt(t)})
         t += dt.timedelta(minutes=5)
