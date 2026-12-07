@@ -34,7 +34,7 @@ wait_mgmt() {
 rest() { curl -sk "${AUTH[@]}" -o /dev/null -w "%{http_code}" "$@"; }
 
 search() {
-  curl -sk "${AUTH[@]}" "$MGMT/services/search/jobs/export" -d output_mode=csv -d earliest_time=-4h \
+  curl -fskS --max-time 20 "${AUTH[@]}" "$MGMT/services/search/jobs/export" -d output_mode=csv -d earliest_time=-4h \
     --data-urlencode "search=$1" | tail -n +2
 }
 
@@ -70,13 +70,8 @@ if [ "$code" != 200 ]; then
 fi
 
 # A role with list_storage_passwords but without admin must not see this add-on's secrets.
-rest "$MGMT/services/authorization/roles" -d name=e2e_secret_reader -d imported_roles=user \
-  -d capabilities=list_storage_passwords >/dev/null
-rest "$MGMT/services/authentication/users" -d name=e2e_reader -d password="$SPLUNK_PASSWORD" \
-  -d roles=e2e_secret_reader >/dev/null
-seen=$(curl -sk -u "e2e_reader:$SPLUNK_PASSWORD" "$MGMT/servicesNS/-/-/storage/passwords?output_mode=json&count=0" \
-  | grep -c "TA_hpe_aruba_central" || true)
-[ "$seen" = 0 ] || { echo "FAIL: non-admin role with list_storage_passwords can read the add-on's secrets" >&2; exit 1; }
+source ./verify_e2e.sh
+verify_secret_acl
 echo "secrets hidden from non-admins: yes"
 
 # A user without admin_all_objects must be stopped by splunkd before the add-on's handlers run
@@ -120,12 +115,14 @@ refused aruba_central_wireless e2e_bad_account "Account 'missing' does not exist
 echo "invalid input fields refused:   yes"
 
 create_input aruba_central_wireless 60
-create_input aruba_central_ap_throughput 300 -d interface_type=WIRELESS
+throughput_started=$(date +%s)
+create_input aruba_central_ap_throughput 60 -d interface_type=WIRELESS
 create_input aruba_central_inventory 300
 create_input aruba_central_health 60
 
 echo "waiting for the first collection runs..."
 sleep 90
+wait_for_throughput_polls "$throughput_started"
 
 fail=0
 for st in ap swarm ap_throughput device device_inventory site_health alert; do
@@ -137,8 +134,8 @@ sites=$(search 'search index=main sourcetype=aruba:central:site_health | stats d
 echo "distinct sites (expect 3):      ${sites:-0}"
 [ "${sites:-0}" = 3 ] || fail=1
 dups=$(search 'search index=main sourcetype=aruba:central:ap_throughput | stats count by serialNumber _time | where count>1 | stats count' | tr -d '"')
-echo "duplicate throughput samples:   ${dups:-0}"
-[ "${dups:-0}" = 0 ] || fail=1
+echo "duplicate throughput samples:   ${dups:-missing result}"
+[ "$dups" = 0 ] || fail=1
 errs=$(search 'search index=_internal source=*ta_hpe_aruba_central_*_e2e_* log_level=ERROR | stats count' | tr -d '"')
 echo "TA errors in _internal:         ${errs:-0}"
 [ "${errs:-0}" = 0 ] || fail=1

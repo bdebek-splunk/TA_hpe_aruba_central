@@ -48,9 +48,9 @@ class ArubaCentralCheckpointInputHandler(ArubaCentralInputHandler):
     def handleRemove(self, confInfo):
         input_type = self.handler.get_endpoint().input_type
         key = checkpoint_key(input_type, self.callerArgs.id)
+        AdminExternalHandler.handleRemove(self, confInfo)
         try:
             get_checkpointer(self.getSessionKey()).delete(key)
         except Exception as exc:
             log.Logs().get_logger("%s_checkpoint" % ADDON_NAME.lower()).warning(
                 "action=checkpoint_delete_failed key=%s error=%s", key, type(exc).__name__)
-        AdminExternalHandler.handleRemove(self, confInfo)

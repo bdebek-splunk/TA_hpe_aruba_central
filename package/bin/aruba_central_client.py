@@ -4,6 +4,8 @@ No Splunk imports here so that the module can be unit tested standalone.
 """
 
 import email.utils
+import hashlib
+import json
 import logging
 import math
 import os
@@ -15,6 +17,8 @@ import urllib.parse
 from typing import Any, Callable, Dict, Iterator, Optional
 
 import requests
+
+from aruba_central_transport import create_session
 
 USER_AGENT = "TA_hpe_aruba_central/1.0"
 TOKEN_REFRESH_MARGIN_S = 300
@@ -181,7 +185,7 @@ class ArubaCentralClient:
         self._timeout = timeout
         self._token_store = token_store or TokenStore()
         self._logger = logger or logging.getLogger(__name__)
-        self._session = session or requests.Session()
+        self._session = session if session is not None else create_session()
         self._session.headers.update({"User-Agent": USER_AGENT, "Accept": "application/json"})
         if proxies:
             self._session.proxies.update(proxies)
@@ -350,6 +354,7 @@ class ArubaCentralClient:
         paging="cursor": response {items, count, total, next}; `next` is sent back unchanged.
         paging="offset": response {items, count, total, offset}; `offset` advances by the items received
         (not by `limit`, because the server may return fewer items than requested).
+        Raise ArubaCentralApiError if the response shows the result is incomplete.
         """
         if paging not in (PAGING_CURSOR, PAGING_OFFSET):
             raise ValueError("paging must be %r or %r" % (PAGING_CURSOR, PAGING_OFFSET))
@@ -357,41 +362,53 @@ class ArubaCentralClient:
         base_params["limit"] = limit
         cursor = None
         seen_cursors = set()
-        offset = 0
-        previous_items = None
+        seen_pages = set()
+        received = 0
+        total = None
         for _page in range(MAX_PAGES):
             page_params = dict(base_params)
             if paging == PAGING_OFFSET:
-                page_params["offset"] = offset
+                page_params["offset"] = received
             elif cursor is not None:
                 page_params["next"] = cursor
             body = self.get_json(path, page_params)
             if not isinstance(body, dict):
                 raise ArubaCentralApiError("Unexpected response type from %s" % path, 200, path)
-            items = body.get("items") or []
-            if not items:
-                return
-            if paging == PAGING_OFFSET and items == previous_items:
-                # The server ignored `offset`: stop before yielding the same page twice.
-                self._logger.warning("action=pagination_stopped reason=repeated_page path=%s offset=%d",
-                                     path, offset)
-                return
-            for item in items:
-                yield item
+            items = body.get("items")
+            if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+                raise ArubaCentralApiError("Invalid pagination items from %s" % path, 200, path)
 
+            if body.get("total") is not None:
+                total = _as_int(body["total"])
+                if total is None or total < 0:
+                    raise ArubaCentralApiError("Invalid pagination total from %s" % path, 200, path)
+            if paging == PAGING_OFFSET and "offset" in body and _as_int(body["offset"]) != received:
+                raise ArubaCentralApiError("Unexpected pagination offset from %s" % path, 200, path)
+
+            received += len(items)
             if paging == PAGING_OFFSET:
-                previous_items = items
-                offset += len(items)
-                total = _as_int(body.get("total"))
-                if total is not None and offset >= total:
-                    return
-                continue
+                has_more = received < total if total is not None else bool(items)
+            else:
+                cursor = body.get("next")
+                has_more = cursor not in (None, "")
+                if has_more:
+                    if isinstance(cursor, bool) or not isinstance(cursor, (str, int)):
+                        raise ArubaCentralApiError("Invalid pagination cursor from %s" % path, 200, path)
+                    cursor_key = str(cursor)
+                    if cursor_key in seen_cursors:
+                        raise ArubaCentralApiError("Repeated pagination cursor from %s" % path, 200, path)
+                    seen_cursors.add(cursor_key)
 
-            cursor = body.get("next")
-            if cursor in (None, ""):
+            if (has_more and not items) or (not has_more and total is not None and received < total):
+                raise ArubaCentralApiError("Incomplete pagination from %s" % path, 200, path)
+            if items:
+                # Keep only digests to detect repeated pages without retaining all records.
+                digest = hashlib.sha256(json.dumps(items, sort_keys=True).encode("utf-8")).digest()
+                if digest in seen_pages:
+                    raise ArubaCentralApiError("Repeated pagination page from %s" % path, 200, path)
+                seen_pages.add(digest)
+            yield from items
+            if not has_more:
                 return
-            if cursor in seen_cursors:
-                self._logger.warning("action=pagination_stopped reason=repeated_cursor path=%s", path)
-                return
-            seen_cursors.add(cursor)
-        self._logger.warning("action=pagination_stopped reason=max_pages path=%s", path)
+
+        raise ArubaCentralApiError("Pagination exceeded %d pages from %s" % (MAX_PAGES, path), 200, path)
