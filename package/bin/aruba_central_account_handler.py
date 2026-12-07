@@ -4,7 +4,7 @@ import logging
 import urllib.parse
 
 from solnlib import conf_manager, log
-from solnlib.credentials import CredentialManager
+from solnlib.credentials import CredentialManager, CredentialNotExistException
 from splunktaucclib.rest_handler.admin_external import AdminExternalHandler
 from splunktaucclib.rest_handler.credentials import RestCredentials
 from splunktaucclib.rest_handler.error import RestError
@@ -175,28 +175,34 @@ class ArubaCentralAccountHandler(AdminExternalHandler):
         try:
             CredentialManager(self.getSessionKey(), ADDON_NAME, realm=TOKEN_REALM).delete_password(
                 self.callerArgs.id)
-        except Exception:
-            pass
+        except CredentialNotExistException:
+            return
+        except Exception as exc:
+            _logger().warning("action=token_cache_cleanup_failed account=%r error=%s",
+                              self.callerArgs.id, type(exc).__name__)
 
     def handleList(self, confInfo):
         AdminExternalHandler.handleList(self, confInfo)
 
     def handleCreate(self, confInfo):
         self._validate(editing=False)
-        self._drop_cached_token()
         AdminExternalHandler.handleCreate(self, confInfo)
+        self._drop_cached_token()
 
     def handleEdit(self, confInfo):
         # Only a pure enable/disable toggle skips validation. A request that also changes
         # connection fields must not bypass the checks by adding `disabled`.
-        if self.payload.get("disabled") is None or any(self.payload.get(k) for k in FIELDS):
+        updates_account = self.payload.get("disabled") is None
+        if updates_account or any(self.payload.get(k) for k in FIELDS):
             self._validate(editing=True)
-            self._drop_cached_token()
         # UCC retains an omitted secret, but treats an explicitly empty one as a deletion.
         if self.payload.get("client_secret") == "":
             self.payload.pop("client_secret")
         AdminExternalHandler.handleEdit(self, confInfo)
+        # UCC handles the presence of `disabled` as a toggle without updating fields.
+        if updates_account:
+            self._drop_cached_token()
 
     def handleRemove(self, confInfo):
-        self._drop_cached_token()
         AdminExternalHandler.handleRemove(self, confInfo)
+        self._drop_cached_token()

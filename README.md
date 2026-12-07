@@ -222,13 +222,13 @@ Errors are logged on one line as `exc_l="<category>" input=... account=... step=
 ## Secret rotation
 
 1. Create the new secret on the API client page in New Central.
-2. `Configuration > Account > Edit`, enter the new secret, save. The add-on validates it and drops the
-   cached token, so all inputs use the new secret from their next run.
+2. `Configuration > Account > Edit`, enter the new secret, save. The add-on validates it and clears the
+   cached token after saving. The next poll rejects a cached token from the prior account configuration
+   even if cleanup fails. A poll already in progress can still finish with its prior configuration.
 3. Revoke the old secret.
 
-Until step 2 is done, inputs log `Authentication Error` and collect nothing; they recover automatically
-afterwards (verified in the end-to-end test). Secrets used for testing or shared in tickets/chats must be
-rotated after the test.
+If the old secret has already been revoked, an input using it logs `Authentication Error` when it next
+needs a new token. Secrets used for testing or shared in tickets/chats must be rotated after the test.
 
 Only `admin` and `sc_admin` can read the add-on's entries in `storage/passwords` (client secrets, proxy
 password, cached tokens), set by `[passwords]` in `metadata/default.meta`. Other roles with

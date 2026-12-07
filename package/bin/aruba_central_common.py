@@ -3,6 +3,7 @@
 import calendar
 import datetime
 import hashlib
+import hmac
 import json
 import logging
 import time
@@ -129,8 +130,10 @@ def get_proxies(logger: logging.Logger, session_key: str) -> Optional[Dict[str, 
 
 
 def token_fingerprint(account: Dict[str, Any]) -> str:
-    material = "|".join([account.get("token_url", ""), account.get("client_id", "")])
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+    """Identify the credential and destinations that an access token belongs to."""
+    fields = ("base_url", "token_url", "client_id", "client_secret")
+    material = json.dumps([account.get(field, "") for field in fields], separators=(",", ":"))
+    return "v2:" + hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
 class SplunkTokenStore(TokenStore):
@@ -141,17 +144,28 @@ class SplunkTokenStore(TokenStore):
         self._user = account_name
         self._fingerprint = fingerprint
 
+    def _binding(self, token):
+        # solnlib stores large passwords in multiple stanzas. Verify the token
+        # and expiry together so partial/interleaved writes fail as a cache miss.
+        material = json.dumps([token.get("access_token"), token.get("expires_at")], separators=(",", ":"))
+        return hmac.new(self._fingerprint.encode("utf-8"), material.encode("utf-8"), hashlib.sha256).hexdigest()
+
     def load(self) -> Optional[Dict[str, Any]]:
         try:
             token = json.loads(self._manager.get_password(self._user))
         except CredentialNotExistException:
             return None
-        if token.get("fingerprint") != self._fingerprint:
+        if not isinstance(token, dict) or token.get("fingerprint") != self._fingerprint:
+            return None
+        binding = token.get("binding")
+        if not isinstance(binding, str) or not binding.isascii():
+            return None
+        if not hmac.compare_digest(binding, self._binding(token)):
             return None
         return token
 
     def save(self, token: Dict[str, Any]) -> None:
-        payload = dict(token, fingerprint=self._fingerprint)
+        payload = dict(token, fingerprint=self._fingerprint, binding=self._binding(token))
         self._manager.set_password(self._user, json.dumps(payload))
 
 
