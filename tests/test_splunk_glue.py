@@ -323,11 +323,34 @@ def test_enable_disable_toggle_skips_validation(monkeypatch):
 
 def test_toggle_with_connection_fields_is_validated(monkeypatch):
     payload = {"disabled": "0", "token_url": "https://attacker.example.com/token"}
-    assert _edit_handler(monkeypatch, payload) == ["validate", "drop_token", "save"]
+    assert _edit_handler(monkeypatch, payload) == ["validate", "save"]
 
 
 def test_regular_edit_is_validated(monkeypatch):
-    assert _edit_handler(monkeypatch, dict(ACCOUNT)) == ["validate", "drop_token", "save"]
+    assert _edit_handler(monkeypatch, dict(ACCOUNT)) == ["validate", "save", "drop_token"]
+
+
+@pytest.mark.parametrize("method", ["handleCreate", "handleEdit", "handleRemove"])
+@pytest.mark.parametrize("success", [True, False])
+def test_token_cleanup_runs_only_after_successful_account_write(monkeypatch, method, success):
+    calls = []
+    h = _bare_account_handler(dict(ACCOUNT))
+    h._validate = lambda editing: None
+    h._drop_cached_token = lambda: calls.append("drop_token")
+
+    def persist(self, conf):
+        calls.append("write")
+        if not success:
+            raise RestError(500, "write failed")
+
+    monkeypatch.setattr(acct.AdminExternalHandler, method, persist)
+    if success:
+        getattr(h, method)(None)
+        assert calls == ["write", "drop_token"]
+    else:
+        with pytest.raises(RestError, match="write failed"):
+            getattr(h, method)(None)
+        assert calls == ["write"]
 
 
 def test_empty_secret_is_omitted_when_keeping_stored_secret(monkeypatch, captured_validation):
@@ -351,6 +374,47 @@ def test_drop_cached_token(monkeypatch):
     FakeCredentialManager.store[(acct.TOKEN_REALM, "acc")] = "x"
     _bare_account_handler({})._drop_cached_token()
     assert FakeCredentialManager.store == {}
+
+
+@pytest.mark.parametrize("error_type,logs_warning", [
+    (acct.CredentialNotExistException, False),
+    (RuntimeError, True),
+])
+def test_token_cleanup_errors_do_not_expose_details(monkeypatch, caplog, error_type, logs_warning):
+    class FailingCredentialManager(FakeCredentialManager):
+        def delete_password(self, user):
+            raise error_type("private failure detail")
+
+    monkeypatch.setattr(acct, "_logger", lambda: logging.getLogger("t"))
+    monkeypatch.setattr(acct, "CredentialManager", FailingCredentialManager)
+    _bare_account_handler({})._drop_cached_token()
+    assert ("action=token_cache_cleanup_failed" in caplog.text) is logs_warning
+    assert "private failure detail" not in caplog.text
+
+
+@pytest.mark.parametrize("field", ["base_url", "token_url", "client_id", "client_secret"])
+def test_prior_config_token_is_not_reused_when_cleanup_fails_or_old_poll_finishes_late(field):
+    previous = common.SplunkTokenStore("sk", "acc", common.token_fingerprint(ACCOUNT))
+    updated_account = dict(ACCOUNT, **{field: ACCOUNT[field] + "-changed"})
+    current = common.SplunkTokenStore("sk", "acc", common.token_fingerprint(updated_account))
+    current_token = {"access_token": "new", "expires_at": 3}
+    previous.save({"access_token": "old", "expires_at": 1})
+    assert current.load() is None
+    current.save(current_token)
+    assert current.load()["access_token"] == "new"
+    previous.save({"access_token": "old-renewed", "expires_at": 2})
+    assert current.load() is None
+    assert ACCOUNT["client_secret"] not in FakeCredentialManager.store[(common.TOKEN_REALM, "acc")]
+
+
+@pytest.mark.parametrize("change", [{"access_token": "old"}, {"expires_at": 999}, {"binding": None}])
+def test_interleaved_or_legacy_token_record_is_not_reused(change):
+    cache_key = (common.TOKEN_REALM, "acc")
+    store = common.SplunkTokenStore("sk", "acc", common.token_fingerprint(ACCOUNT))
+    store.save({"access_token": "new", "expires_at": 3})
+    record = json.loads(FakeCredentialManager.store[cache_key])
+    FakeCredentialManager.store[cache_key] = json.dumps(dict(record, **change))
+    assert store.load() is None
 
 
 def test_validate_account_end_to_end_with_fake_session():

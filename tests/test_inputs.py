@@ -339,7 +339,7 @@ def test_build_proxies():
 def test_token_fingerprint_changes_with_client():
     a = common.token_fingerprint({"token_url": "u", "client_id": "a"})
     b = common.token_fingerprint({"token_url": "u", "client_id": "b"})
-    assert a != b and len(a) == 64
+    assert a != b and a.startswith("v2:") and len(a.removeprefix("v2:")) == 64
 
 
 def test_error_categories(caplog):
